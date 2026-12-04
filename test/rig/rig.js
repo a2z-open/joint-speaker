@@ -298,10 +298,11 @@ rig.measurePlaying = async (listenMs = 3000, ref = 0, maxLagMs = 600) =>
   rig.lagsBetween(await rig.record(listenMs), ref, maxLagMs);
 
 /**
- * Streams noise from the host page as a live stream (like a laptop sharing a
- * tab), with the same packets an iPhone's broadcast sends.
+ * Streams noise (or, with `tone`, a steady 997 Hz tone) from the host page as
+ * a live stream (like a laptop sharing a tab), with the same packets an
+ * iPhone's broadcast sends.
  */
-rig.streamFromHost = async (on) => {
+rig.streamFromHost = async (on, { tone = false } = {}) => {
   const host = rig.phones[0];
   clearInterval(rig.streamTimer);
   if (!on) {
@@ -314,6 +315,7 @@ rig.streamFromHost = async (on) => {
   const frames = 512;
   const packetMs = (frames / rate) * 1000;
   let seq = 0;
+  let n = 0;
   let next = host.S.clock.now();
   rig.streamTimer = setInterval(() => {
     const now = host.S.clock.now();
@@ -327,9 +329,46 @@ rig.streamFromHost = async (on) => {
       dv.setUint32(12, frames, true);
       dv.setFloat64(16, next - packetMs, true);
       const pcm = new Int16Array(buf, 24);
-      for (let i = 0; i < frames; i++) pcm[2 * i] = pcm[2 * i + 1] = (Math.random() * 2 - 1) * 9000;
+      for (let i = 0; i < frames; i++, n++) {
+        pcm[2 * i] = pcm[2 * i + 1] = tone ? Math.round(Math.sin((2 * Math.PI * 997 * n) / rate) * 6000) : (Math.random() * 2 - 1) * 9000;
+      }
       host.S.ws.send(buf);
       next += packetMs;
     }
   }, 4);
+};
+
+/**
+ * Clicks in a recording of a steady tone. Any pure tone obeys
+ * x[n+1] - 2x[n] + x[n-1] = -w2 x[n]; a click is a sample that breaks it.
+ * Returns how many clicks per second (errors over 2% of the tone's size),
+ * the worst error, and how long the tone went silent.
+ */
+rig.clicks = (x, skip = 4800) => {
+  const n = x.length;
+  let sxx = 0;
+  let sdx = 0;
+  for (let i = skip + 1; i < n - 1; i++) {
+    const d2 = x[i + 1] - 2 * x[i] + x[i - 1];
+    sxx += x[i] * x[i];
+    sdx += d2 * x[i];
+  }
+  const w2 = -sdx / sxx;
+  const amp = Math.sqrt((2 * sxx) / (n - skip - 2));
+  let worst = 0;
+  let events = 0;
+  let lastEvent = -Infinity;
+  let quiet = 0;
+  let silent = 0;
+  for (let i = skip + 1; i < n - 1; i++) {
+    const e = Math.abs(x[i + 1] - 2 * x[i] + x[i - 1] + w2 * x[i]) / amp;
+    worst = Math.max(worst, e);
+    if (e > 0.02 && i - lastEvent > 20) events++;
+    if (e > 0.02) lastEvent = i;
+    // Silent: the tone's local level well below its usual size.
+    quiet = Math.abs(x[i]) < amp * 0.05 && Math.abs(x[i - 1]) < amp * 0.05 ? quiet + 1 : 0;
+    if (quiet > 48) silent++; // more than 1 ms in a row (a tone crosses zero far faster)
+  }
+  const sr = rig.room.sampleRate;
+  return { perSecond: (events / (n - skip)) * sr, worst, silentMs: (silent / sr) * 1000, amp };
 };

@@ -1,4 +1,4 @@
-// Starts a private Joint Speaker server and a silent Chrome with the virtual
+// Starts a private Joint Speaker server and a silent browser with the virtual
 // room (rig.js) loaded. Used by the sync tests and by `npm run rig`.
 
 import { spawn } from 'node:child_process';
@@ -39,7 +39,7 @@ export async function startServer(port, env = {}) {
   throw new Error(`Server did not start on port ${port}:\n${log}`);
 }
 
-/** Returns null when Chrome or the driver isn't available, so tests can skip. */
+/** Returns null when no browser or the driver isn't available, so tests can skip. */
 export async function startBrowser({ headless = true } = {}) {
   let chromium;
   try {
@@ -53,6 +53,8 @@ export async function startBrowser({ headless = true } = {}) {
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
   ];
+  // The driver's names for the installed browsers it can start; undefined is
+  // its own downloaded browser.
   for (const channel of ['chrome', 'msedge', undefined]) {
     try {
       return await chromium.launch({ channel, headless, args });

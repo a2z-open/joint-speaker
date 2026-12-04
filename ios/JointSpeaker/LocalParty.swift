@@ -52,6 +52,9 @@ enum LocalParty {
             case "mute":
               // Silence this iPhone's party sound (?on=0 brings it back).
               done(await HostSpeaker.shared.debugMute(query["on"] != "0"))
+            case "loud":
+              // Hold this iPhone's Loud mode: ?on=1 or ?on=0; ?on=party follows the party again.
+              done(await HostSpeaker.shared.debugLoud(query["on"] == "party" ? nil : query["on"] != "0"))
             default:
               done("{\"error\":\"unknown\"}")
             }

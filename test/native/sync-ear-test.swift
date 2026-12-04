@@ -28,9 +28,9 @@ struct SyncEarTest {
       let slotMs = 850.0
       let micDelayMs = 31.4  // unknown to the app; must cancel out
       let phones: [(sid: String, lateMs: Double)] = [
-        ("ear", 4), ("friend", 26.5), ("android", 113.2), ("bluetooth", 268), ("eager", -62.7), ("soundbar", 740),
+        ("ear", 4), ("friend", 26.5), ("old-phone", 113.2), ("bluetooth", 268), ("eager", -62.7), ("soundbar", 740),
       ]
-      let order = ["ear", "friend", "android", "bluetooth", "eager", "soundbar", "ear"]
+      let order = ["ear", "friend", "old-phone", "bluetooth", "eager", "soundbar", "ear"]
       func frames(_ ms: Double) -> Double { ms / 1000 * rate }
       var rec = (0..<Int(frames(500 + Double(order.count) * slotMs + 1600))).map { _ in Float(gaussian() * 0.05) }
       let starts = order.indices.map { frames(500 + Double($0) * slotMs) }
@@ -54,14 +54,14 @@ struct SyncEarTest {
         worst = max(worst, abs((row.delta ?? 999) - want))
       }
       check(solved.ref == "listener" && worst < 0.3, "\(Int(rate)) Hz: every correction right (worst error \(String(format: "%.3f", worst)) ms)")
-      check(abs(solved.centre - (4 + micDelayMs)) < 0.5, "\(Int(rate)) Hz: next round is centred on the reference (\(String(format: "%.1f", solved.centre)) ms)")
+      check(abs(solved.drift ?? 99) < 0.3, "\(Int(rate)) Hz: the listener's own two probes agree (\(String(format: "%.2f", solved.drift ?? 99)) ms apart)")
 
       // Nothing but noise: nobody is heard.
       let quiet = (0..<Int(frames(3000))).map { _ in Float(gaussian() * 0.05) }
       check(!SyncEar.locate(quiet, probes[0], expectAt: frames(600), beforeMs: 300, afterMs: 1100).heard, "\(Int(rate)) Hz: noise alone is not a phone")
     }
 
-    // The music itself as the probe: Spotify's own sound 12 ms after capture
+    // The music itself as the probe: the music app's own sound 12 ms after capture
     // (quiet), this iPhone's party sound at 180 ms, a friend's 7.5 ms later.
     do {
       let refRate = 44100.0
@@ -155,19 +155,23 @@ struct SyncEarTest {
         silent[0].hit.heard && !silent[1].hit.heard && silent[2].hit.heard,
         "a silent phone is not heard, whatever the listener's own probe does (looked for by itself: "
           + "\(silentAlone.heard ? "heard" : "not heard"), snr \(Int(silentAlone.snr)); with the own probe left out: snr \(Int(silent[1].hit.snr)))")
-      // The narrow second round, centred on the listener.
+      // A narrow window around each turn finds them too.
       let narrow = SyncEar.locateRound(
         rec, probes: probes, turns: turns.map { (sid: $0.sid, expectAt: $0.expectAt + frames(75), variant: $0.variant) }, ref: "me",
         beforeMs: 80, afterMs: 80)
       check(
         narrow.allSatisfy(\.hit.heard) && abs(narrow[1].hit.ms - narrow[0].hit.ms - 56.5) < 0.3,
-        "...and in the narrow second round (\(String(format: "%.2f", narrow[1].hit.ms - narrow[0].hit.ms)) ms)")
+        "...and with a narrow window (\(String(format: "%.2f", narrow[1].hit.ms - narrow[0].hit.ms)) ms)")
     }
 
     // A silent listener: line the others up on the middle phone.
     let hit = { (ms: Double) in SyncEar.Hit(ms: ms, snr: 40, heard: true) }
     let solved = SyncEar.solve([.init(sid: "a", hit: hit(100)), .init(sid: "b", hit: hit(130)), .init(sid: "c", hit: hit(90))], ref: nil)
     check(solved.ref == "middle" && solved.rows.map(\.delta) == [0, 30, -10], "silent listener: phones line up on the middle one")
+
+    // The recording skipped 10 ms between the listener's two probes: reported, so the round is played again.
+    let skipped = SyncEar.solve([.init(sid: "me", hit: hit(40)), .init(sid: "b", hit: hit(80)), .init(sid: "me", hit: hit(50))], ref: "me")
+    check(abs((skipped.drift ?? 0) - 10) < 0.01, "a skip in the recording shows as drift (\(skipped.drift ?? 0) ms)")
 
     print(failures == 0 ? "\nAll passed." : "\n\(failures) FAILED.")
     exit(failures == 0 ? 0 : 1)

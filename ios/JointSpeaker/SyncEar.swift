@@ -202,24 +202,44 @@ nonisolated enum SyncEar {
   /// (on an iPhone they overload the microphone), and a search that includes
   /// one finds nothing else. Those stretches are left out when the other
   /// phones are looked for.
+  ///
+  /// Where the listening device hears its own probe also tells how late its
+  /// microphone hears everything, so the other phones are looked for around
+  /// that, `beforeMs` earlier to `afterMs` later. Their times are still given
+  /// from `expectAt`. The same as locateRound in public/calibrate.js.
   static func locateRound(
     _ rec: [Float], probes: [Probe], turns: [(sid: String, expectAt: Double, variant: Int)], ref: String?,
-    beforeMs: Double, afterMs: Double
+    beforeMs: Double, afterMs: Double, refBeforeMs: Double? = nil, refAfterMs: Double? = nil
   ) -> [Slot] {
     var hits = [Hit?](repeating: nil, count: turns.count)
     var loud: [Range<Int>] = []
+    var own: [Double] = []
     for (k, turn) in turns.enumerated() where ref != nil && turn.sid == ref {
       let probe = probes[turn.variant & 1]
-      let hit = locate(rec, probe, expectAt: turn.expectAt, beforeMs: beforeMs, afterMs: afterMs)
+      let hit = locate(
+        rec, probe, expectAt: turn.expectAt, beforeMs: refBeforeMs ?? beforeMs, afterMs: refAfterMs ?? afterMs)
       hits[k] = hit
+      if hit.heard { own.append(hit.ms) }
       // Where it is in the recording, with room for its echoes in the room.
       let at = Int((turn.expectAt + (hit.heard ? hit.ms : 0) / 1000 * probe.rate).rounded())
       loud.append((at - Int(0.005 * probe.rate))..<(at + probe.samples.count + Int(0.08 * probe.rate)))
     }
+    let shiftMs = median(own)
     for (k, turn) in turns.enumerated() where hits[k] == nil {
-      hits[k] = locate(rec, probes[turn.variant & 1], expectAt: turn.expectAt, beforeMs: beforeMs, afterMs: afterMs, avoid: loud)
+      let probe = probes[turn.variant & 1]
+      var hit = locate(
+        rec, probe, expectAt: turn.expectAt + shiftMs / 1000 * probe.rate, beforeMs: beforeMs, afterMs: afterMs, avoid: loud)
+      hit.ms += shiftMs
+      hits[k] = hit
     }
     return turns.indices.map { Slot(sid: turns[$0].sid, hit: hits[$0] ?? Hit(ms: 0, snr: 0, heard: false)) }
+  }
+
+  /// The middle value, or 0 for none.
+  static func median(_ values: [Double]) -> Double {
+    let v = values.sorted()
+    guard !v.isEmpty else { return 0 }
+    return v.count % 2 == 1 ? v[v.count / 2] : (v[v.count / 2 - 1] + v[v.count / 2]) / 2
   }
 
   /// A real probe has all three sweeps; a stray one that only lines up a
@@ -249,7 +269,7 @@ nonisolated enum SyncEar {
     var gain: Double
   }
 
-  /// Finds every copy of the music in a microphone recording: Spotify's own
+  /// Finds every copy of the music in a microphone recording: the music app's own
   /// sound straight from the speaker, and each phone's delayed party sound.
   /// `ref` is the music as it was captured; both recordings carry the server
   /// time of their first sample. Returns the copies found, loudest first.
@@ -318,13 +338,17 @@ nonisolated enum SyncEar {
 
   /// Turns one round of measurements into a correction for each phone,
   /// measured against the listening device (`ref`) when it played too.
-  /// Also returns where the reference was found, to centre the next round.
-  static func solve(_ slots: [Slot], ref: String?) -> (rows: [Row], ref: String, centre: Double) {
+  /// Also returns how far the listener's own first and last probes disagree
+  /// (`drift`, ms): more than a fraction of a ms means the recording skipped,
+  /// and the party server plays the round again.
+  static func solve(_ slots: [Slot], ref: String?) -> (rows: [Row], ref: String, drift: Double?) {
     let turns = slots.enumerated().filter { $0.element.sid == ref && $0.element.hit.heard }
     let others = slots.filter { $0.sid != ref }
     var refAt: (Int) -> Double
     var name = "listener"
+    var drift: Double?
     if turns.count >= 2, let a = turns.first, let b = turns.last, b.offset != a.offset {
+      drift = b.element.hit.ms - a.element.hit.ms
       refAt = { k in a.element.hit.ms + (b.element.hit.ms - a.element.hit.ms) * Double(k - a.offset) / Double(b.offset - a.offset) }
     } else if let only = turns.first {
       refAt = { _ in only.element.hit.ms }
@@ -341,6 +365,6 @@ nonisolated enum SyncEar {
     if let ref, slots.contains(where: { $0.sid == ref }) {
       rows.append(Row(sid: ref, delta: name == "listener" ? 0 : nil, snr: turns.first?.element.hit.snr ?? 0))
     }
-    return (rows, name, refAt(slots.count / 2))
+    return (rows, name, drift)
   }
 }

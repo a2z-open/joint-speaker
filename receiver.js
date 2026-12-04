@@ -1,12 +1,13 @@
-// Spotify speaker: runs librespot (an open-source Spotify Connect player) so a
-// party shows up in Spotify's speaker list as "Joint Speaker ABCD". Spotify
+// Receiver: runs librespot (an open-source player program) so a party shows
+// up in a music app's speaker list as "Joint Speaker ABCD". The music app
 // then plays into the server instead of out of the host's phone, and every
 // phone — the host's too — plays the same sound at the same moment.
 //
-// librespot is unofficial: Spotify's terms don't allow it, so this is for
-// personal use and stays off unless LIBRESPOT_BIN names a librespot program.
-// Since 2025 Spotify refuses librespot the keys to unlock songs on many
-// accounts (librespot issue #1649), so on those it connects but plays nothing.
+// librespot is unofficial: the music service's terms don't allow it, so this
+// is for personal use and stays off unless LIBRESPOT_BIN names a librespot
+// program. Since 2025 the service refuses librespot the keys to unlock songs
+// on many accounts (librespot issue #1649), so on those it connects but plays
+// nothing. The iPhone app never uses this.
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -19,8 +20,8 @@ const PACKET_BYTES = FRAMES * CHANNELS * 2;
 const PACKET_MS = (FRAMES / RATE) * 1000;
 const HEADER_BYTES = 24;
 const START_BYTES = PACKET_BYTES * 8; // ~0.1 s in hand before sound starts, so it never stutters
-const DRY_MS = 200; // no sound for this long: Spotify paused or stopped
-// Nobody hears Spotify before the phones do, so packets can leave a little
+const DRY_MS = 200; // no sound for this long: the music app paused or stopped
+// Nobody hears the music app before the phones do, so packets can leave a little
 // before their time; a hiccup in the server's timer then never makes them late.
 const SEND_AHEAD_MS = 60;
 
@@ -43,12 +44,12 @@ function pack(seq, t, pcm) {
   return out;
 }
 
-export class SpotifySpeaker {
+export class Receiver {
   /**
    * @param {object} o
    * @param {string} o.bin      librespot program
-   * @param {string} o.name     name shown in Spotify's speaker list
-   * @param {string} o.cacheDir where librespot keeps the Spotify sign-in
+   * @param {string} o.name     name shown in the music app's speaker list
+   * @param {string} o.cacheDir where librespot keeps the music service sign-in
    * @param {() => number} o.now server clock (ms)
    * @param {(packet: Buffer) => void} o.onPacket
    * @param {(playing: boolean) => void} o.onPlaying
@@ -68,7 +69,7 @@ export class SpotifySpeaker {
   start() {
     const { bin, name, cacheDir } = this.o;
     mkdirSync(cacheDir, { recursive: true });
-    // Signed in once (see README): Spotify lists the speaker on your account on
+    // Signed in once: the music app lists the speaker on your account on
     // any network. Otherwise it can only be found on the same Wi-Fi, which
     // many networks (schools, offices) block.
     const signedIn = existsSync(path.join(cacheDir, 'credentials.json'));

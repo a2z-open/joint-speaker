@@ -3,8 +3,8 @@ import ReplayKit
 import os
 
 /// The broadcast extension iOS runs while this iPhone "screen-broadcasts" to
-/// Joint Speaker. Only the sound is used: every app's audio (Spotify, YouTube,
-/// Apple Music…) is converted and streamed to the party; video is ignored.
+/// Joint Speaker. Only the sound is used: every app's audio (music, video,
+/// anything) is converted and streamed to the party; video is ignored.
 ///
 /// ReplayKit calls these methods from its own queues, so the little state
 /// they share sits behind a lock — hence `@unchecked Sendable`.
@@ -20,7 +20,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     // sound wins (phones skip ahead rather than fall further behind).
     let (chunks, input) = AsyncStream.makeStream(of: PCMChunk.self, bufferingPolicy: .bufferingNewest(48))
     // A quiet, mix-with-everything session just so the system volume reads
-    // correctly; it never plays anything or interrupts Spotify.
+    // correctly; it never plays anything or interrupts the music app.
     let audio = AVAudioSession.sharedInstance()
     try? audio.setCategory(.ambient, options: [.mixWithOthers])
     try? audio.setActive(true)

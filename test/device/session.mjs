@@ -14,7 +14,7 @@
 //
 // What it answers, in this order:
 //   1. Does the host iPhone's own speaker start? What did the volume trick do?
-//   2. Is Spotify's own, too-early sound gone from the room?
+//   2. Is the music app's own, too-early sound gone from the room?
 //   3. How far apart do the host iPhone and the other phone really play,
 //      after the app lined them up by itself? (The Mac's microphone decides.)
 //   4. Does lining them up again change that?
@@ -317,15 +317,15 @@ async function macScan(label, partyDelayMs) {
     .sort((a, b) => a.lagMs - b.lagMs)
     .map((c) => `${ms1(c.lagMs)} ms after capture at ${dB(c.gain / top)} (snr ${Math.round(c.snr)})`);
   note(`MAC SCAN ${label}: party delay ${Math.round(partyDelayMs)} ms | room level ${r.micPeak.toFixed(3)} | copies: ${lines.join(' ; ')}`);
-  // Spotify's own sound comes straight out of the host iPhone: long before the party's delay.
+  // The music app's own sound comes straight out of the host iPhone: long before the party's delay.
   const early = r.copies.filter((c) => c.lagMs < partyDelayMs - 45);
   const party = r.copies.filter((c) => c.lagMs >= partyDelayMs - 45);
   if (early.length && party.length) {
     const e = Math.max(...early.map((c) => c.gain));
     const p = Math.max(...party.map((c) => c.gain));
-    note(`   => the too-early sound (Spotify's own) is ${dB(e / p)} against the party's sound`);
+    note(`   => the too-early sound (the music app's own) is ${dB(e / p)} against the party's sound`);
   } else if (!early.length) {
-    note('   => no too-early sound found: Spotify\'s own sound is below what this scan can hear');
+    note('   => no too-early sound found: the music app\'s own sound is below what this scan can hear');
   }
   return r.copies;
 }
@@ -424,7 +424,7 @@ note(`SPEAKER FACTS: ${short(s.sp)}`);
 
 // 2. Music.
 let loud = 0;
-s = await waitFor('music (press play in Spotify)', 6 * 60000, (x) => x.engine && x.sp && (loud = x.sp.inPeak >= 0.02 ? loud + 1 : 0) >= 3);
+s = await waitFor('music (press play in any music app)', 6 * 60000, (x) => x.engine && x.sp && (loud = x.sp.inPeak >= 0.02 ? loud + 1 : 0) >= 3);
 if (!s) await dump('no music was played');
 note(`music is playing. Other phones that play: ${s.others.map((m) => m.name).join(', ') || 'none'}`);
 const code = s.room.code;
@@ -445,7 +445,7 @@ await step('auto-sync by itself', async () => {
   await sleep(3000);
 });
 
-// 4. As shipped: how far apart, really? And is Spotify's own sound gone?
+// 4. As shipped: how far apart, really? And is the music app's own sound gone?
 if (two) {
   await step('mac probes as shipped', async () => {
     await macProbe('as shipped, after Auto-sync by itself');
@@ -456,7 +456,7 @@ await step('mac scan as shipped', async () => {
   await macScan('as shipped', await partyDelay());
   note('host iPhone\'s party sound muted -> ' + (await act('/debug/mute?on=1')));
   await sleep(1200);
-  await macScan('host iPhone muted (Spotify\'s own sound and the other phones only)', await partyDelay());
+  await macScan('host iPhone muted (the music app\'s own sound and the other phones only)', await partyDelay());
   note('host iPhone\'s party sound back -> ' + (await act('/debug/mute?on=0')));
   await sleep(1200);
 });
@@ -503,7 +503,7 @@ await step('volumes', async () => {
   await sleep(5000);
   note('LOOK at both volumes -> ' + (await act('/debug/volume?look=1')));
   await sleep(3500);
-  note("ORDINARY VOLUME to one half (Spotify's own sound only turned down by iOS) -> " + (await act('/debug/volume?ordinary=0.5')));
+  note("ORDINARY VOLUME to one half (the music app's own sound only turned down by iOS) -> " + (await act('/debug/volume?ordinary=0.5')));
   await sleep(3500);
   await capture('ordinary volume 0.5');
   await macScan('ordinary volume 0.5', await partyDelay());

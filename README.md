@@ -6,42 +6,42 @@ One device hosts the party: an iPhone with the Joint Speaker app (nothing else n
 
 ## Start a party (Mac)
 
-**Double-click `Start Joint Speaker.command`.** It starts everything, opens Chrome straight into a new party, and keeps your Mac awake. Keep the Terminal window it opens running during the party; close it to stop.
+**Double-click `Start Joint Speaker.command`.** It starts everything, opens a new party in a browser that can share a tab's sound (if one is installed), and keeps your Mac awake. Keep the Terminal window it opens running during the party; close it to stop.
 
 - If macOS asks whether to allow `node` to accept incoming connections, click **Allow**.
 - To bring the invite up big, click **Invite** (or the QR code) and turn your laptop towards everyone.
 - Friends scan the QR code with their phone camera and tap **Join**. Phones must be on the **same Wi-Fi** as your Mac.
 
-Prefer the terminal? Run `npm install` once, then `npm start`, and open `http://localhost:3000` in Chrome.
+Prefer the terminal? Run `npm install` once, then `npm start`, and open `http://localhost:3000` in a browser that can share a tab's sound.
 
 ## Start a party (iPhone, no laptop)
 
-The iPhone app is the whole party in one phone. It carries its own server, so it needs no computer and no internet, and it can stream **whatever this iPhone is playing** — Spotify, YouTube, SoundCloud — to every phone.
+The iPhone app is the whole party in one phone. It carries its own server, so it needs no computer and no internet, and it can stream **whatever this iPhone is playing**, from any music or video app, to every phone.
 
 1. Friends' phones must be able to reach the host iPhone. Either put every phone on the **same Wi-Fi**, or, anywhere else, turn on **Personal Hotspot** on the host iPhone and have friends join it like any Wi-Fi network.
 2. Open **Joint Speaker** and tap **Start a party**. Friends scan the QR code with their camera and tap **Join**; they install nothing. The first time, iOS asks to let the app find devices on the local network: allow it, or friends can't connect.
 3. On **Stream**, tap **Start streaming**, then **Start Broadcast** in the iOS sheet.
-4. Open Spotify (or any music app) and press play. Every phone plays it a split second later, together.
+4. Open any music app and press play. Every phone plays it a split second later, together.
 5. The host iPhone plays in step as well: **Play on this iPhone too** is on unless you turn it off (see below). With it off, turn the host iPhone's own volume down: it plays the music immediately, so it would sound like an echo of everyone else.
 6. Keep the phones next to the host iPhone for the first few seconds. When a new phone starts playing, the host iPhone lines it up by itself: every phone plays a short sound in turn and the host iPhone listens. To do it again at any time, tap **Sync**, then **Auto-sync**.
 
 To stop, tap **Stop** in Joint Speaker, or the red pill at the top of the screen.
 
-iOS shows a red recording pill while streaming; that's how it marks any app capturing sound. Only the sound is sent, never the screen. Apps that block screen recording (Apple Music, Netflix) stream as silence, and the host page says "Press play" when nothing is coming through.
+iOS shows a red recording pill while streaming; that's how it marks any app capturing sound. Only the sound is sent, never the screen. Some apps block screen recording; they stream as silence, and the host page says "Press play" when nothing is coming through.
 
 Keep Joint Speaker open in the background (don't swipe it away): the party runs inside it. Install it with [the steps below](#install-the-iphone-app).
 
-**Experimental: the streaming iPhone as a speaker too.** While streaming, the host page shows a **Play on this iPhone too** switch, which starts on. The app then plays the party's sound on this iPhone in step with the others, through the sound path iOS uses for calls. That path has a volume of its own, so the app does two things to Spotify's own, too-early sound: it turns the iPhone's ordinary volume down to its last step (the broadcast still receives Spotify at full level), and iOS turns other apps down further while a call path runs. The volume buttons then set how loud the party is on this iPhone, and the ordinary volume comes back when streaming stops. iOS asks for the microphone, because the call path needs it; nothing is recorded or sent. All of this relies on iOS behaviour Apple doesn't document, so try it before a party. The app watches for the two ways it could go wrong, a silent stream and an echo that keeps building, and stops playing along by itself if it sees one. Music through the call path sounds thinner than normal playback. A **Song** file (below) is the sure way to have the host iPhone in step: it never depends on this.
+**Experimental: the streaming iPhone as a speaker too.** While streaming, the host page shows a **Play on this iPhone too** switch, which starts on. The app then plays the party's sound on this iPhone in step with the others, through the sound path iOS uses for calls. That path has a volume of its own, so the app does two things to the music app's own, too-early sound: it turns the iPhone's ordinary volume down to its last step (the broadcast still receives the music at full level), and iOS turns other apps down further while a call path runs. The volume buttons then set how loud the party is on this iPhone, and the ordinary volume comes back when streaming stops. iOS asks for the microphone, because the call path needs it; nothing is recorded or sent. All of this relies on iOS behaviour Apple doesn't document, so try it before a party. The app watches for the two ways it could go wrong, a silent stream and an echo that keeps building, and stops playing along by itself if it sees one. Music through the call path sounds thinner than normal playback. A **Song** file (below) is the sure way to have the host iPhone in step: it never depends on this.
 
 ## Two ways to play music
 
-### 1. Stream (Spotify, YouTube, SoundCloud, anything)
-From the iPhone app, see above. On a laptop (Chrome, Edge or Brave):
-1. Open open.spotify.com in another Chrome tab and log in. A free account works.
-2. On the host page, click **Share a tab**, pick the Spotify tab, and keep **Also share tab audio** on.
-3. Press play in Spotify. If the shared tab stays silent, the host page reminds you to press play.
+### 1. Stream (any app)
+From the iPhone app, see above. On a laptop, use a browser that can share a tab with its sound (if the host page doesn't show **Share a tab**, the browser can't):
+1. Open your music service's web player in another tab and sign in.
+2. On the host page, click **Share a tab**, pick the music tab, and keep **Also share tab audio** on.
+3. Press play in that tab. If the shared tab stays silent, the host page reminds you to press play.
 
-Friends don't need Spotify or an account; their phones just play the sound.
+Friends don't need a music account; their phones just play the sound.
 
 Control the music in that tab as normal. Every phone (and the laptop) plays it about 1 second later, all together. The **Delay** slider in Settings sets that delay. Lower it for less lag, or raise it if phones stutter on a weak connection.
 
@@ -50,7 +50,7 @@ Pick an MP3/M4A/WAV from any device, including a phone acting as host. It's sent
 
 ## Why an app, and why only iPhone?
 
-A web page can't hear other apps, so streaming Spotify from a phone takes a real app. On iPhone, the app uses screen broadcasting (ReplayKit), which hands it the sound of every app. Android has a similar feature, but Spotify and most music apps opt out of it, so an Android app would mostly stream silence. Android phones still join and play along in the browser.
+A web page can't hear other apps, so streaming another app's music from a phone takes a real app. On iPhone, the app uses screen broadcasting (ReplayKit), which hands it the sound of every app. Other phones have a similar feature, but most music apps opt out of it there, so an app for them would mostly stream silence. Those phones still join and play along in the browser.
 
 ## Getting the sync tight
 
@@ -79,7 +79,7 @@ A phone can't play louder than its own maximum volume — nothing in a browser c
 - Lifts the midrange slightly, where small speakers are clearest.
 - A soft limiter keeps all of that from ever turning into harsh digital clipping.
 
-It's one switch for the whole party — turning it on or off on the host applies it to every connected phone, immediately, with no clicks or pops. It helps most on quieter recordings; music that's already mastered loud won't change much. For more volume on top of that: keep Spotify's own volume at 100%, turn off its "Normalize volume" setting, and add more phones — each time you double the number of speakers, the room gets noticeably louder.
+It's one switch for the whole party — turning it on or off on the host applies it to every connected phone, immediately, with no clicks or pops. It helps most on quieter recordings; music that's already mastered loud won't change much. For more volume on top of that: keep the music app's own volume at 100%, turn off any volume-levelling setting in it (often called "Normalize volume"), and add more phones — each time you double the number of speakers, the room gets noticeably louder.
 
 ## How the sync works
 
@@ -94,7 +94,7 @@ It's one switch for the whole party — turning it on or off on the host applies
 
 - The Auto-sync maths, with simulated noise, echoes and slow Bluetooth speakers.
 - The party server's rules for starting Auto-sync by itself, with made-up connections and a clock the test moves by hand.
-- A virtual room (needs Google Chrome): several copies of the real app join a real server, each with a hidden speaker delay. The test measures how far apart they sound before and after Auto-sync, from its own recording of every phone.
+- A virtual room (needs a desktop browser that the test driver can start; see `test/rig/launch.js`): several copies of the real app join a real server, each with a hidden speaker delay. The test measures how far apart they sound before and after Auto-sync, from its own recording of every phone.
 
 The iPhone app's server, player and measuring code are tested on the Mac as well. Each file in `test/native/` starts with the command that runs it. The app's built-in server runs the same virtual-room tests:
 
@@ -114,7 +114,7 @@ test/device/measure.sh --mic
 This builds the app, installs it on a connected iPhone, and waits for you to start a party with a second phone, start streaming and play a song. The Mac then joins the party as a silent guest and listens with its own microphone. It reports:
 
 - how far apart the phones really play: each phone plays a short sound in turn, and the Mac hears when each one arrives;
-- whether Spotify's own, too-early sound can still be heard from the host iPhone, and how loud it is next to the party's sound;
+- whether the music app's own, too-early sound can still be heard from the host iPhone, and how loud it is next to the party's sound;
 - whether lining up again, or changing how the host iPhone plays, moves those numbers.
 
 The Mac changes no phone's timing. It records for a few seconds at a time, only while it measures, and deletes each recording once it has been read. Without `--mic` the session reports only what the app measures itself. The result is written to `test/device/session.log`. `test/mac-ear.test.js` checks the measuring itself against a room where the true timings are known.
@@ -161,6 +161,7 @@ The iOS Simulator runs the app, and its built-in server, but can't broadcast, so
 | --- | --- |
 | `hub.cjs` | The party logic: rooms, clock pings, the live-audio relay, Auto-sync's turn-taking, limits. Runs in the computer server and inside the iPhone app |
 | `server.js` | The server for a computer or an online host: serves the web app and carries the connections for `hub.cjs` |
+| `receiver.js` | Computer server only: lets a music app play into the party through the open-source librespot player. Off unless `LIBRESPOT_BIN` names that program; the iPhone app never uses it |
 | `public/audio.js` | Clock sync, the drift-correcting scheduler, live and file players |
 | `public/calibrate.js`, `public/ear-worklet.js` | Auto-sync: the probe sound, the microphone recorder, and the maths that finds each phone's true timing |
 | `public/capture-worklet.js` | Captures the shared tab's audio on a laptop host |

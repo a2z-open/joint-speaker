@@ -72,7 +72,7 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
     webView.navigationDelegate = self
     webView.uiDelegate = self
     #if DEBUG
-      webView.isInspectable = true  // Safari ▸ Develop ▸ your iPhone
+      webView.isInspectable = true  // the Mac's web inspector: Develop ▸ your iPhone
     #endif
     // Removed again in tearDown(); the content controller holds on to us.
     config.userContentController.add(self, name: "jointSpeaker")
@@ -141,7 +141,7 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
       // A party started (or ended) on the page; the broadcast extension reads this.
       if let room, let hostKey {
         PartySession(server: origin, room: room, hostKey: hostKey, savedAt: .now).save()
-        // The party server is this app: keep it running behind Spotify.
+        // The party server is this app: keep it running behind the music app.
         if server.host == "localhost" { BackgroundKeeper.shared.start() }
       } else {
         PartySession.clear()
@@ -195,7 +195,7 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async
     -> WKNavigationActionPolicy
   {
-    // Stay on the party server; anything else opens in Safari.
+    // Stay on the party server; anything else opens in the web browser.
     guard let url = navigationAction.request.url, let host = url.host, host != server.host,
       navigationAction.targetFrame?.isMainFrame ?? true
     else { return .allow }

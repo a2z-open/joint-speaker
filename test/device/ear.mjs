@@ -11,7 +11,7 @@
 //                 changed on any phone. The difference between two phones'
 //                 arrival times is how far apart they really play.
 //   musicScan()   records a few seconds of the music and finds every copy of
-//                 it in the room: Spotify's own, too-early sound from the
+//                 it in the room: the music app's own, too-early sound from the
 //                 host iPhone, and each phone's party sound.
 //
 // The Mac is never part of the party's sound. It only measures.
