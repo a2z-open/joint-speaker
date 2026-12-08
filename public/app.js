@@ -1931,7 +1931,7 @@ if (inIosApp) {
 $('#wifi-hint').hidden = !onLan;
 // Streaming from a computer needs Chrome, Edge or Brave (only they can share a
 // tab's sound); remind anyone hosting from another computer browser.
-$('#chrome-hint').hidden = isChromium || isMobile || inIosApp;
+$('#chrome-hint').hidden = sharesTabSound || isMobile || inIosApp;
 renderHome();
 
 // Opened by "Start Joint Speaker" on the Mac: go straight into a new party.
