@@ -15,6 +15,11 @@ enum LocalParty {
     return await party.status(room: room)
   }
 
+  /// Tells phones on this network that this iPhone hosts `room` (nil: no party).
+  static func announce(room: String?) {
+    server.withLock { $0 }?.announce(room: room)
+  }
+
   /// Starts the server (once) and returns the address the app itself uses.
   static func start() async -> URL? {
     guard let web = Bundle.main.url(forResource: "web", withExtension: nil),
