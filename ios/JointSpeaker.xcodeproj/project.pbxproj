@@ -219,8 +219,8 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				0A1B00000000000000000036 /* Widgets */,
 				0A1B00000000000000000032 /* Shared */,
+				0A1B00000000000000000036 /* Widgets */,
 			);
 			name = Widgets;
 			packageProductDependencies = (
@@ -432,8 +432,8 @@
 				INFOPLIST_FILE = JointSpeaker/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Joint Speaker";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
-				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Joint Speaker connects to a party server on your Wi-Fi.";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
@@ -464,8 +464,8 @@
 				INFOPLIST_FILE = JointSpeaker/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Joint Speaker";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
-				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Joint Speaker connects to a party server on your Wi-Fi.";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;

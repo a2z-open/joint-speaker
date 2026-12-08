@@ -87,6 +87,11 @@ const canStream = canShareTab || inIosApp;
 const canHostSpeak = inIosApp && Number(window.JointSpeakerNative.version) >= 2;
 // Newer still: while it plays along, the app can do Auto-sync's listening itself.
 const canNativeEar = inIosApp && Number(window.JointSpeakerNative.version) >= 3;
+// Every iPhone app runs its own party server, so a code typed into the app is
+// looked up on the network first: the host's iPhone announces it.
+const canFindParty = inIosApp && Number(window.JointSpeakerNative.version) >= 4 && location.hostname === 'localhost';
+// Joined a party on another iPhone's server: leaving goes back to this one.
+const appHome = inIosApp && location.hostname !== 'localhost' ? window.JointSpeakerNative.home : null;
 // The party server is this iPhone app itself (no computer, no internet).
 const hostedHere = inIosApp && ['localhost', '127.0.0.1'].includes(location.hostname);
 let streamHint = $('#stream-hint').textContent; // under the Stream buttons
@@ -1692,6 +1697,10 @@ function leave() {
   S.loadingId = null;
   S.loadError = null;
   if (S.wakeLock) S.wakeLock.release().catch(() => {});
+  if (appHome) {
+    location.href = appHome;
+    return;
+  }
   history.replaceState(null, '', '/');
   airBlend = 0;
   closeSheet();
@@ -1731,6 +1740,8 @@ if (linkCode) {
   codeInput.value = linkCode.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
   $('#home .panel-title').textContent = 'Join the party';
 }
+// Sent here by the app after it found this party by its code: join right away.
+const joinNow = linkCode && params.get('join') === '1' && codeInput.value.length === 4;
 paintOtp();
 
 codeInput.addEventListener('input', () => {
@@ -1748,8 +1759,41 @@ $('#join-form').addEventListener('submit', (e) => {
     return;
   }
   S.name = deviceName;
-  startSession('listener', code);
+  if (canFindParty) findParty(code);
+  else startSession('listener', code);
 });
+
+let finding = false;
+function findParty(code) {
+  if (finding) return;
+  finding = true;
+  const btn = $('#join-form button[type=submit]');
+  btn.disabled = true;
+  btn.textContent = 'Looking for the party…';
+  const done = () => {
+    finding = false;
+    btn.disabled = false;
+    btn.textContent = 'Join';
+  };
+  window.JointSpeakerNative.onFound = (found) => {
+    window.JointSpeakerNative.onFound = null;
+    if (found && found.url) {
+      // The host's iPhone: open the party there, and join straight away.
+      location.href = `${found.url}/${code}?join=1`;
+      return;
+    }
+    done();
+    if (found && found.local) {
+      startSession('listener', code);
+    } else {
+      toast(
+        `No party ${code} found nearby. Join the host’s Wi-Fi or their Personal Hotspot (not mobile data), check the code, and try again. Or scan the host’s QR code with the Camera.`,
+        9000,
+      );
+    }
+  };
+  postNative({ type: 'find', room: code });
+}
 
 $('#host-btn').addEventListener('click', () => {
   S.name = 'Host';
@@ -1774,6 +1818,10 @@ $('#resume-host-btn').addEventListener('click', () => {
   } else if (rejoin && rejoin.role === 'host' && saved && saved.room === rejoin.room) {
     S.name = 'Host';
     startSession('host', saved.room, saved.hostKey);
+  } else if (joinNow) {
+    history.replaceState(null, '', `/${codeInput.value}`);
+    S.name = deviceName;
+    startSession('listener', codeInput.value);
   }
 }
 

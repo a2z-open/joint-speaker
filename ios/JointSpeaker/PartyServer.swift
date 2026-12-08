@@ -112,6 +112,16 @@ nonisolated final class PartyServer: @unchecked Sendable {
     listener.start(queue: queue)
   }
 
+  /// Announces the party code on the local network (Bonjour), so a phone
+  /// that types the code into the app can find this iPhone. Nil stops it.
+  func announce(room: String?) {
+    queue.async {
+      self.listener?.service = room.map {
+        NWListener.Service(name: PartyFinder.serviceName(room: $0), type: PartyFinder.serviceType)
+      }
+    }
+  }
+
   private final class Flag: @unchecked Sendable {
     var on = false
   }

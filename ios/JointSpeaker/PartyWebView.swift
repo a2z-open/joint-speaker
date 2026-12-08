@@ -47,6 +47,8 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
   var onOffline: () -> Void = {}
 
   private let server: URL
+  /// Other iPhones' party servers this page may go to: found by their code.
+  private var partyHosts: Set<String> = []
   private let webView: WKWebView
   private let log = Logger(subsystem: "JointSpeaker", category: "app")
   private let broadcastPicker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -114,7 +116,7 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
       restore = String(decoding: json, as: UTF8.self)
     }
     return """
-      window.JointSpeakerNative = { platform: 'ios', version: 3 };
+      window.JointSpeakerNative = { platform: 'ios', version: 4, home: '\(server.absoluteString)' };
       (function () {
         var saved = \(restore);
         try {
@@ -145,7 +147,10 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
         if server.host == "localhost" { BackgroundKeeper.shared.start() }
         // The code, phone count and live state on the Lock Screen.
         PartyActivityController.shared.start(room: room)
+        // Phones that type the code into the app find this iPhone by it.
+        LocalParty.announce(room: server.host == "localhost" ? room : nil)
       } else {
+        LocalParty.announce(room: nil)
         PartySession.clear()
         BackgroundKeeper.shared.stop()
         PartyActivityController.shared.end()
@@ -155,6 +160,21 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
       PartyActivityController.shared.pageSaid(.init(
         speakers: body["speakers"] as? Int ?? 1, live: body["live"] as? Bool ?? false,
         quiet: body["quiet"] as? Bool ?? false, stopped: body["stopped"] as? Bool ?? false))
+    case "find":
+      // A code typed into the app: the party is on this iPhone, or on another
+      // one that announces the code on this network.
+      guard let room, room.count == 4 else { return }
+      Task {
+        var answer: [String: Any] = [:]
+        if await LocalParty.status(room: room) != nil {
+          answer["local"] = true
+        } else if let found = await PartyFinder.find(room: room), let host = found.host {
+          partyHosts.insert(host)
+          answer["url"] = found.absoluteString
+        }
+        DebugBoard.shared.log("app -> page: found \(room) \(answer)")
+        tellPage("onFound", answer)
+      }
     case "broadcast":
       guard let room, let hostKey else { return }
       PartySession(server: origin, room: room, hostKey: hostKey, savedAt: .now).save()
@@ -187,11 +207,15 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
   /// Tells the party page how this iPhone's own speaker is doing.
   private func tellPage(speaker status: HostSpeaker.Status, detail: String?) {
     DebugBoard.shared.log("app -> page: speaker \(status.rawValue) \(detail ?? "")")
-    let payload: [String: Any] = ["status": status.rawValue, "detail": detail ?? ""]
+    tellPage("onSpeaker", ["status": status.rawValue, "detail": detail ?? ""])
+  }
+
+  /// Calls `window.JointSpeakerNative[callback](payload)` on the page, if it has one.
+  private func tellPage(_ callback: String, _ payload: [String: Any]) {
     guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
     let json = String(decoding: data, as: UTF8.self)
     webView.evaluateJavaScript(
-      "window.JointSpeakerNative && window.JointSpeakerNative.onSpeaker && window.JointSpeakerNative.onSpeaker(\(json))",
+      "window.JointSpeakerNative && window.JointSpeakerNative.\(callback) && window.JointSpeakerNative.\(callback)(\(json))",
       completionHandler: nil)
   }
 
@@ -217,8 +241,9 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async
     -> WKNavigationActionPolicy
   {
-    // Stay on the party server; anything else opens in the web browser.
-    guard let url = navigationAction.request.url, let host = url.host, host != server.host,
+    // Stay on the party server (or a party found by its code); anything else
+    // opens in the web browser.
+    guard let url = navigationAction.request.url, let host = url.host, host != server.host, !partyHosts.contains(host),
       navigationAction.targetFrame?.isMainFrame ?? true
     else { return .allow }
     if ["http", "https"].contains(url.scheme ?? "") {
