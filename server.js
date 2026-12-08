@@ -7,6 +7,7 @@
 // librespot: a music app plays into the server and every phone plays it together.
 
 import http from 'node:http';
+import fs from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -42,6 +43,20 @@ for (const [key, name, scale] of [
   if (Number(process.env[name])) limits[key] = Number(process.env[name]) * scale;
 }
 
+/**
+ * A fingerprint of the web app's files. A phone whose open page came from
+ * other files (before a restart with new code) reloads when it reconnects.
+ */
+function webBuild() {
+  const hash = crypto.createHash('sha256');
+  for (const name of fs.readdirSync(PUBLIC_DIR).sort()) {
+    const file = path.join(PUBLIC_DIR, name);
+    if (name.startsWith('.') || !fs.statSync(file).isFile()) continue;
+    hash.update(name).update(fs.readFileSync(file));
+  }
+  return hash.digest('hex').slice(0, 12);
+}
+
 const hub = hubModule.createHub({
   /** Server clock: milliseconds, sub-ms precision. Every device syncs to this. */
   now: () => performance.timeOrigin + performance.now(),
@@ -54,6 +69,7 @@ const hub = hubModule.createHub({
     ? { create: (o) => new Receiver({ bin: LIBRESPOT, cacheDir: RECEIVER_CACHE, ...o }) }
     : null,
   limits,
+  build: webBuild(),
 });
 
 const MIME = {

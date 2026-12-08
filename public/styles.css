@@ -588,6 +588,9 @@ button, input { font: inherit; color: inherit; }
   z-index: 2;
   display: grid;
   grid-template-rows: auto 1fr auto auto;
+  /* One column no wider than the card, so a long line can't stretch the rest. */
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size; /* the big line sizes itself to the card */
   gap: 10px;
   padding: 18px;
   color: #fff;
@@ -597,7 +600,10 @@ button, input { font: inherit; color: inherit; }
 .big-thin {
   align-self: center;
   justify-self: center;
-  font-size: clamp(56px, 17vw, 84px);
+  /* Never wider than the card: four of the widest letters (WWWW) take about
+     3.6 times the font size, in the app's font and in the iPhone's own. */
+  font-size: min(clamp(56px, 17vw, 84px), 27cqi);
+  white-space: nowrap;
   font-weight: 200;
   letter-spacing: -0.02em;
   line-height: 1;

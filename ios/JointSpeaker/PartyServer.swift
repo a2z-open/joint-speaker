@@ -118,6 +118,20 @@ nonisolated final class PartyServer: @unchecked Sendable {
 
   // MARK: The party logic (hub.cjs in JavaScriptCore)
 
+  /**
+   * A fingerprint of the web app's files. A phone whose open page came from
+   * other files (an older copy of the app) reloads when it reconnects.
+   */
+  static func webBuild(_ folder: URL) -> String {
+    let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+    var hash = SHA256()
+    for name in names where !name.hasPrefix(".") {
+      hash.update(data: Data(name.utf8))
+      if let data = try? Data(contentsOf: folder.appendingPathComponent(name)) { hash.update(data: data) }
+    }
+    return hash.finalize().prefix(6).map { String(format: "%02x", $0) }.joined()
+  }
+
   private func loadHub() -> Bool {
     guard let source = try? String(contentsOf: files.hub, encoding: .utf8), let context = JSContext() else {
       log.error("Can't load the party logic (hub.cjs)")
@@ -181,6 +195,7 @@ nonisolated final class PartyServer: @unchecked Sendable {
         now: __native.now, randomInt: __native.randomInt, randomHex: __native.randomHex, uuid: __native.uuid,
         log: function () { __native.log(Array.prototype.join.call(arguments, ' ')); },
         limits: { maxRooms: 8, roomsPerIpPerHour: 1000, maxTotalUploadBytes: 160 * 1024 * 1024 },
+        build: "\(Self.webBuild(files.web))",
       });
       var __bridge = module.exports.createBridge(__hub, __native);
       """)

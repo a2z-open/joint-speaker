@@ -261,3 +261,62 @@ test('a phone that keeps cutting out gets more delay smoothly, and it comes down
   assert.ok(after < risen && after >= 200, `came back down: ${risen} -> ${after} ms`);
   assert.equal(new Set(plans.map((p) => p.jumpAt)).size, settledJumps, 'still without a gap');
 });
+
+/** The last party state a connection was sent. */
+const lastState = (ws) => ws.take('state').at(-1)?.state;
+
+test('when the iPhone stops streaming on its own, every phone is told it stopped', (t) => {
+  const { hub, host, source, phone, wait } = makeParty(t);
+  const guest = phone('Guest');
+  assert.equal(lastState(guest).stoppedAt, 0);
+  wait(1000);
+  hub.disconnect(source); // the broadcast ended: iOS stopped it, or the app closed
+  const st = lastState(guest);
+  assert.equal(st.live.on, false);
+  assert.ok(st.stoppedAt > 0, 'the phones are told the stream stopped');
+  assert.equal(lastState(host).stoppedAt, st.stoppedAt);
+});
+
+test('when the host stops streaming, it is not reported as stopping on its own', (t) => {
+  const { host, source, phone } = makeParty(t);
+  const guest = phone('Guest');
+  host.say({ type: 'live', on: false });
+  source.say({ type: 'live', on: false }); // the iPhone ends its broadcast as asked
+  const st = lastState(guest);
+  assert.equal(st.live.on, false);
+  assert.equal(st.stoppedAt, 0);
+});
+
+test('going live again clears the stopped notice', (t) => {
+  const { source, phone } = makeParty(t);
+  const guest = phone('Guest');
+  source.say({ type: 'live', on: false });
+  assert.ok(lastState(guest).stoppedAt > 0);
+  source.say({ type: 'live', on: true });
+  const st = lastState(guest);
+  assert.equal(st.live.on, true);
+  assert.equal(st.stoppedAt, 0);
+});
+
+test('a silent stream counts as paused after a few seconds, and playing again clears it', (t) => {
+  const { source, phone, wait } = makeParty(t);
+  const guest = phone('Guest');
+  guest.take('state');
+  for (let i = 0; i < 12; i++) {
+    wait(250);
+    source.say({ type: 'level', v: 0.4 });
+  }
+  assert.equal(lastState(guest), undefined, 'music playing: nothing to report');
+  for (let i = 0; i < 12; i++) {
+    wait(250);
+    source.say({ type: 'level', v: 0 });
+  }
+  assert.equal(lastState(guest), undefined, 'three seconds of quiet is just a quiet moment');
+  for (let i = 0; i < 6; i++) {
+    wait(250);
+    source.say({ type: 'level', v: 0 });
+  }
+  assert.equal(lastState(guest).quiet, true, 'over four seconds of silence: paused');
+  source.say({ type: 'level', v: 0.3 });
+  assert.equal(lastState(guest).quiet, false);
+});
