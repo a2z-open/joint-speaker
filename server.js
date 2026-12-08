@@ -158,7 +158,8 @@ async function handleUpload(req, res, url) {
 }
 
 async function serveStatic(res, pathname) {
-  const rel = pathname === '/' ? '/index.html' : pathname;
+  // A party's short link (/WUUH) opens the page, which reads the code from it.
+  const rel = pathname === '/' || /^\/[A-Za-z]{4}$/.test(pathname) ? '/index.html' : pathname;
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) {
     res.writeHead(403);

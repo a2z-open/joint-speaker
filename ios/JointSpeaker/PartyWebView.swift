@@ -143,10 +143,18 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
         PartySession(server: origin, room: room, hostKey: hostKey, savedAt: .now).save()
         // The party server is this app: keep it running behind the music app.
         if server.host == "localhost" { BackgroundKeeper.shared.start() }
+        // The code, phone count and live state on the Lock Screen.
+        PartyActivityController.shared.start(room: room)
       } else {
         PartySession.clear()
         BackgroundKeeper.shared.stop()
+        PartyActivityController.shared.end()
       }
+    case "status":
+      // How the party is doing, for the Live Activity when the server is elsewhere.
+      PartyActivityController.shared.pageSaid(.init(
+        speakers: body["speakers"] as? Int ?? 1, live: body["live"] as? Bool ?? false,
+        quiet: body["quiet"] as? Bool ?? false, stopped: body["stopped"] as? Bool ?? false))
     case "broadcast":
       guard let room, let hostKey else { return }
       PartySession(server: origin, room: room, hostKey: hostKey, savedAt: .now).save()
@@ -167,6 +175,10 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
     case "sync":
       // Auto-sync, with this iPhone's microphone doing the listening.
       Task { await HostSpeaker.shared.startSync() }
+    case "share":
+      // The invite: Messages, AirDrop, WhatsApp… whatever this iPhone shares to.
+      guard let link = (body["url"] as? String).flatMap(URL.init(string:)), link.scheme == "http" else { return }
+      showShareSheet([body["text"] as? String ?? "", link])
     default:
       break
     }
@@ -181,6 +193,16 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
     webView.evaluateJavaScript(
       "window.JointSpeakerNative && window.JointSpeakerNative.onSpeaker && window.JointSpeakerNative.onSpeaker(\(json))",
       completionHandler: nil)
+  }
+
+  /// Opens iOS's share sheet over whatever is on screen.
+  private func showShareSheet(_ items: [Any]) {
+    guard var top = window?.rootViewController else { return }
+    while let next = top.presentedViewController { top = next }
+    let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+    sheet.popoverPresentationController?.sourceView = self
+    sheet.popoverPresentationController?.sourceRect = CGRect(x: bounds.midX, y: bounds.maxY - 80, width: 1, height: 1)
+    top.present(sheet, animated: true)
   }
 
   /// Opens iOS's "Screen Broadcast" sheet with Joint Speaker already chosen.

@@ -208,6 +208,16 @@ nonisolated final class PartyServer: @unchecked Sendable {
     return true
   }
 
+  /// The party's code, phone count and streaming state, for the Live Activity.
+  func status(room: String) async -> PartyActivityAttributes.ContentState? {
+    await withCheckedContinuation { done in
+      queue.async { [weak self] in
+        let json = self?.bridge?.invokeMethod("status", withArguments: [room])?.toString() ?? "null"
+        done.resume(returning: try? JSONDecoder().decode(PartyActivityAttributes.ContentState.self, from: Data(json.utf8)))
+      }
+    }
+  }
+
   private func now() -> Double {
     clockBase + Double(DispatchTime.now().uptimeNanoseconds) / 1e6
   }
@@ -420,7 +430,9 @@ nonisolated final class PartyServer: @unchecked Sendable {
       respond(peer, 200, type.toString(), data, cache: "private, max-age=3600", headOnly: headOnly)
     default:
       // The web app's files all sit in one folder.
-      let name = path == "/" ? "index.html" : String(path.dropFirst())
+      // A party's short link (/WUUH) opens the page, which reads the code from it.
+      let isPartyLink = path.wholeMatch(of: /\/[A-Za-z]{4}/) != nil
+      let name = path == "/" || isPartyLink ? "index.html" : String(path.dropFirst())
       guard !name.contains("/"), !name.hasPrefix("."), let data = try? Data(contentsOf: files.web.appendingPathComponent(name)) else {
         return respond(peer, 404, "text/plain", Data("Not found".utf8))
       }

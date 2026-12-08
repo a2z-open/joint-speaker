@@ -49,6 +49,7 @@ struct RootView: View {
       }
     }
     .task {
+      PartyActivityController.shared.appLaunched()
       guard server == nil else { return }
       server = await LocalParty.start()
       starting = false
