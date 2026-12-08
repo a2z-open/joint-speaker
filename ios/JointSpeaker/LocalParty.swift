@@ -8,6 +8,13 @@ import os
 enum LocalParty {
   private static let server = OSAllocatedUnfairLock<PartyServer?>(initialState: nil)
 
+  static var isRunning: Bool { server.withLock { $0 != nil } }
+
+  static func status(room: String) async -> PartyActivityAttributes.ContentState? {
+    guard let party = server.withLock({ $0 }) else { return nil }
+    return await party.status(room: room)
+  }
+
   /// Starts the server (once) and returns the address the app itself uses.
   static func start() async -> URL? {
     guard let web = Bundle.main.url(forResource: "web", withExtension: nil),

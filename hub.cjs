@@ -1059,7 +1059,15 @@ function createHub(env) {
     }));
   }
 
-  return { rooms, connect, message: onMessage, disconnect, sweep, shutdown, uploadBudget, setTrack, limits, debug };
+  /** What the host's Lock Screen shows about a party, or null if it's gone. */
+  function status(code) {
+    const room = rooms.get(String(code || '').toUpperCase());
+    if (!room) return null;
+    const s = publicState(room);
+    return { room: s.room, speakers: s.speakers, live: !!s.live.on, quiet: !!s.quiet, stopped: !s.live.on && !!s.stoppedAt, gone: false };
+  }
+
+  return { rooms, connect, message: onMessage, disconnect, sweep, shutdown, uploadBudget, setTrack, limits, debug, status };
 }
 
 /**
@@ -1133,6 +1141,9 @@ function createBridge(hub, native) {
     },
     debug() {
       return JSON.stringify(hub.debug());
+    },
+    status(code) {
+      return JSON.stringify(hub.status(code));
     },
     /** Ids of every song still held, so the native side can drop the rest. */
     trackIds() {

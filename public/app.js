@@ -469,7 +469,7 @@ function onMessage(m) {
         postNative({ type: 'host', room: m.room, hostKey: m.hostKey, server: location.origin });
         history.replaceState(null, '', '/');
       } else {
-        history.replaceState(null, '', `/?r=${m.room}`);
+        history.replaceState(null, '', `/${m.room}`);
       }
       setConnected(true);
       showScreen(m.role === 'host' ? 'host' : 'listen');
@@ -570,6 +570,10 @@ function applyState(st) {
   const prev = S.state;
   S.state = st;
   syncNativeSpeaker();
+  if (S.role === 'host') {
+    // The iPhone app's Lock Screen card (it reads its own server directly when it is one).
+    postNative({ type: 'status', speakers: st.speakers, live: !!st.live.on, quiet: !!st.quiet, stopped: !st.live.on && !!st.stoppedAt });
+  }
   if (!prev && S.role === 'host' && st.track && !st.live.on) S.tab = 'file';
   if (S.role === 'host' && prev && st.stoppedAt && st.stoppedAt !== prev.stoppedAt) {
     S.tab = 'live';
@@ -1608,7 +1612,7 @@ async function setupInvite() {
     // The party runs on this device; with no network, nobody else can reach it.
     S.unreachable = !reachable;
   }
-  S.inviteLink = `${base}/?r=${S.room}`;
+  S.inviteLink = `${base}/${S.room}`; // short: also easier to read out, and a simpler QR code
   const qrSrc = `/qr.svg?text=${encodeURIComponent(S.inviteLink)}`;
   $('#qr').src = qrSrc;
   $('#bigqr-img').src = qrSrc;
@@ -1621,7 +1625,7 @@ async function setupInvite() {
   othersEl.hidden = S.unreachable || !others.length;
   othersEl.textContent = `Other addresses: ${others.map((o) => `${o.url.replace(/^https?:\/\//, '')} (${o.name})`).join(', ')}`;
   $('#bigqr-code').textContent = S.room;
-  $('#copy-link-text').textContent = canShare() ? 'Share link' : 'Copy link';
+  $('#copy-link-text').textContent = inIosApp || canShare() ? 'Share link' : 'Copy link';
 }
 
 function canShare() {
@@ -1720,9 +1724,11 @@ function paintOtp() {
   });
 }
 
+// The code comes from the link: /WUUH, or ?r=WUUH from older invites.
 const params = new URLSearchParams(location.search);
-if (params.get('r')) {
-  codeInput.value = params.get('r').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+const linkCode = params.get('r') || (location.pathname.match(/^\/([A-Za-z]{4})$/) || [])[1];
+if (linkCode) {
+  codeInput.value = linkCode.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
   $('#home .panel-title').textContent = 'Join the party';
 }
 paintOtp();
@@ -1942,9 +1948,19 @@ $('#resume-btn').addEventListener('click', () => {
 
 $('#copy-link').addEventListener('click', async () => {
   if (!S.inviteLink) return;
+  if (S.unreachable) {
+    toast(inIosApp ? 'No network yet. Join Wi-Fi, or turn on Personal Hotspot.' : 'Connect this computer to Wi-Fi first.', 6000);
+    return;
+  }
+  const text = `Join my Joint Speaker party! Code ${S.room}. Be on the same Wi-Fi as me, then open:`;
+  if (inIosApp) {
+    // The app opens iOS's own share sheet: Messages, AirDrop and the rest.
+    postNative({ type: 'share', text, url: S.inviteLink });
+    return;
+  }
   if (canShare()) {
     try {
-      await navigator.share({ title: 'Join my Joint Speaker party', text: `Party code ${S.room}`, url: S.inviteLink });
+      await navigator.share({ title: 'Join my Joint Speaker party', text, url: S.inviteLink });
       return;
     } catch (err) {
       if (err && err.name === 'AbortError') return;
