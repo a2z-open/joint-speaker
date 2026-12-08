@@ -170,7 +170,7 @@ test('the Mac finds every copy of the music in the room', async (t) => {
   }, 5);
   t.after(() => clearInterval(pump));
 
-  // What the room sounds like: Spotify's own sound from the host iPhone, quiet
+  // What the room sounds like: the music app's own sound from the host iPhone, quiet
   // and almost at once, and two phones playing the party's sound 3.5 ms apart.
   const copies = [
     { lagMs: 14, gain: 0.03 },

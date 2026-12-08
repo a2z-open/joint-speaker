@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 const { createHub } = createRequire(import.meta.url)('../hub.cjs');
 
 function makeParty(t) {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   let clock = 1_000_000;
   let ids = 0;
   const hub = createHub({
@@ -18,7 +18,7 @@ function makeParty(t) {
     uuid: () => `id-${ids++}`,
     log: () => {},
     timingLog: false,
-    spotify: null,
+    receiver: null,
     limits: {},
   });
   const wait = (ms) => {
@@ -64,35 +64,40 @@ function makeParty(t) {
 }
 
 /** Plays the listening device's part of one Auto-sync round. */
-function answerRound(ear, deltas) {
+function answerRound(ear, deltas, drift = 0) {
   const run = ear.take('cal', 'run').at(-1);
   assert.ok(run && run.listen, 'the listening device is told the order');
   const rows = run.listen.order
     .filter((turn) => turn.sid !== ear.welcome.you)
     .map((turn) => ({ sid: turn.sid, delta: deltas[turn.sid] ?? null, snr: 50 }));
   rows.push({ sid: ear.welcome.you, delta: 0, snr: 50 });
-  ear.say({ type: 'cal', op: 'result', id: run.id, round: run.round, ref: 'listener', rows });
+  ear.say({ type: 'cal', op: 'result', id: run.id, round: run.round, ref: 'listener', drift, rows });
   return run;
 }
 
-test('a new phone is lined up without anyone asking', (t) => {
+test('a new phone is lined up without anyone asking, in one quick round', (t) => {
   const { phone, wait } = makeParty(t);
   const ear = phone('Host iPhone', { ear: true });
   const friend = phone('Friend');
 
-  wait(3000);
+  wait(1000);
   assert.equal(ear.take('cal', 'run').length, 0, 'it waits for the new phone to settle');
   ear.sent.length = 0;
   wait(600);
   const first = answerRound(ear, { [friend.welcome.you]: 42 });
   assert.deepEqual(first.listen.order.map((turn) => turn.sid), [ear.welcome.you, friend.welcome.you, ear.welcome.you]);
+  assert.equal(first.rounds, 1);
+  // The music keeps playing until just before the first probe.
+  assert.ok(first.quietAt > first.at - 400 && first.quietAt < first.at, 'quiet only just before the probes');
+  assert.ok(first.end - first.quietAt < 2500, `music quiet for ${first.end - first.quietAt} ms`);
   assert.equal(friend.take('cal', 'apply')[0].delta, 42);
 
-  wait(400); // the check round
-  answerRound(ear, { [friend.welcome.you]: 0.4 });
+  // Heard: no second round.
   const done = friend.take('cal', 'done')[0];
   assert.equal(done.error, null);
-  assert.ok(done.rows.find((row) => row.sid === friend.welcome.you).ok);
+  const row = done.rows.find((r) => r.sid === friend.welcome.you);
+  assert.ok(row.ok);
+  assert.equal(row.moved, 42);
 
   // Lined up: no more beeps, however long the party runs.
   for (let i = 0; i < 30; i++) {
@@ -101,6 +106,43 @@ test('a new phone is lined up without anyone asking', (t) => {
     wait(1000);
   }
   assert.equal(ear.take('cal', 'run').length, 0);
+});
+
+test('a round whose recording skipped is played again, not trusted', (t) => {
+  const { phone, wait } = makeParty(t);
+  const ear = phone('Host iPhone', { ear: true });
+  const friend = phone('Friend');
+  wait(1600);
+  // The listener heard itself 10 ms later at the end than at the start.
+  const first = answerRound(ear, { [friend.welcome.you]: 47 }, 10);
+  assert.equal(friend.take('cal', 'apply').length, 0, 'nothing is moved on a skipped recording');
+  wait(300);
+  const again = answerRound(ear, { [friend.welcome.you]: 42 }, 0.2);
+  assert.equal(again.round, first.round, 'the same quick round again');
+  assert.equal(friend.take('cal', 'apply')[0].delta, 42);
+  const done = friend.take('cal', 'done')[0];
+  assert.equal(done.error, null);
+  assert.equal(done.rows.find((r) => r.sid === friend.welcome.you).moved, 42);
+});
+
+test('a phone the quick round misses gets the wide round, alone', (t) => {
+  const { phone, wait } = makeParty(t);
+  const ear = phone('Host iPhone', { ear: true });
+  const near = phone('Near');
+  const soundbar = phone('Soundbar');
+  wait(1600);
+  const quick = answerRound(ear, { [near.welcome.you]: 3 }); // the soundbar is too late for the quick window
+  assert.equal(quick.round, 0);
+  assert.equal(near.take('cal', 'done').length, 0, 'not finished yet');
+  wait(300);
+  const wide = answerRound(ear, { [soundbar.welcome.you]: 640 });
+  assert.equal(wide.round, 1);
+  assert.deepEqual(wide.listen.order.map((turn) => turn.sid), [ear.welcome.you, soundbar.welcome.you, ear.welcome.you]);
+  assert.ok(wide.listen.afterMs >= 1000, 'the wide round looks far enough');
+  const done = near.take('cal', 'done')[0];
+  assert.equal(done.error, null);
+  assert.ok(done.rows.every((r) => r.ok));
+  assert.equal(done.rows.find((r) => r.sid === soundbar.welcome.you).moved, 640);
 });
 
 test('a phone that reconnects is not lined up again, a new phone is', (t) => {
@@ -129,21 +171,20 @@ test('a phone that reconnects is not lined up again, a new phone is', (t) => {
   assert.ok(run.listen.order.some((turn) => turn.sid === second.welcome.you));
 });
 
-test('a phone that is never heard gets two tries, then is left alone', (t) => {
+test('a phone that is never heard gets two tries, far apart, then is left alone', (t) => {
   const { phone, wait } = makeParty(t);
   const ear = phone('Host iPhone', { ear: true });
   const friend = phone('Far away');
-  let runs = 0;
-  for (let i = 0; i < 60; i++) {
+  const tries = [];
+  for (let i = 0; i < 120; i++) {
     ear.status();
     friend.status();
     wait(1000);
-    if (ear.sent.some((m) => m.op === 'run')) {
-      runs++;
-      answerRound(ear, {}); // heard nobody
-    }
+    if (ear.sent.some((m) => m.op === 'run')) answerRound(ear, {}); // heard nobody
+    if (friend.take('cal', 'done').length) tries.push(i);
   }
-  assert.equal(runs, 2);
+  assert.equal(tries.length, 2);
+  assert.ok(tries[1] - tries[0] >= 30, `the second try waits: ${tries[1] - tries[0]} s later`);
 });
 
 test('nothing starts by itself without a device that offers to listen', (t) => {
@@ -156,4 +197,67 @@ test('nothing starts by itself without a device that offers to listen', (t) => {
     wait(1000);
   }
   assert.equal(a.take('cal', 'run').length + b.take('cal', 'run').length, 0);
+});
+
+/** Every phone reports what it needs once a second; the party's delay follows. */
+function streamParty(t) {
+  const party = makeParty(t);
+  const a = party.phone('A');
+  const b = party.phone('B');
+  const plans = [];
+  let last = null;
+  const second = (needA, needB) => {
+    a.status = () => a.say({ type: 'status', plays: true, nudge: 0, need: needA });
+    b.status = () => b.say({ type: 'status', plays: true, nudge: 0, need: needB });
+    a.status();
+    b.status();
+    party.wait(1000);
+    const states = a.take('state').map((m) => m.state);
+    for (const s of states) {
+      const plan = s.delayPlan;
+      if (!last || plan.jumpAt !== last.jumpAt || plan.points.length !== last.points.length || plan.points.at(-1).v !== last.points.at(-1).v) {
+        plans.push(plan);
+        last = plan;
+      }
+    }
+    return states.at(-1)?.delay;
+  };
+  return { ...party, a, b, plans, second };
+}
+
+test('one short hiccup does not move the party delay', (t) => {
+  const { second, plans } = streamParty(t);
+  for (let i = 0; i < 10; i++) second(120, 90); // settles
+  const settledJumps = new Set(plans.map((p) => p.jumpAt)).size;
+  let delay;
+  for (let i = 0; i < 6; i++) delay = second(i < 6 ? 600 : 120, 90) ?? delay; // a stall at the source: every report for 6 s
+  for (let i = 0; i < 20; i++) second(120, 90);
+  const jumps = new Set(plans.map((p) => p.jumpAt)).size;
+  assert.equal(jumps, settledJumps, 'no jump');
+  assert.ok(plans.at(-1).points.at(-1).v <= 240, `the delay stays put: ${plans.at(-1).points.at(-1).v} ms`);
+});
+
+test('a phone that keeps cutting out gets more delay smoothly, and it comes down slowly', (t) => {
+  const { second, plans } = streamParty(t);
+  for (let i = 0; i < 10; i++) second(120, 90);
+  const before = plans.at(-1).points.at(-1).v;
+  const settledJumps = new Set(plans.map((p) => p.jumpAt)).size;
+  // Two hiccups in a minute: a habit, not a one-off.
+  for (let r = 0; r < 2; r++) {
+    for (let i = 0; i < 6; i++) second(250, 90);
+    for (let i = 0; i < 10; i++) second(120, 90);
+  }
+  const risen = plans.at(-1).points.at(-1).v;
+  assert.ok(risen >= 350, `rose to cover it: ${before} -> ${risen} ms`);
+  assert.equal(new Set(plans.map((p) => p.jumpAt)).size, settledJumps, 'it slid up, without a gap');
+  const slope = (p) => (p.points.at(-1).v - p.points.at(-2).v) / (p.points.at(-1).at - p.points.at(-2).at);
+  assert.ok(slope(plans.at(-1)) <= 0.0151, 'at no more than 1.5% speed');
+
+  // Calm again: it stays a good while, then comes down in small glides.
+  for (let i = 0; i < 30; i++) second(120, 90);
+  assert.equal(plans.at(-1).points.at(-1).v, risen, 'no quick dive after a calm spell');
+  for (let i = 0; i < 300; i++) second(120, 90);
+  const after = plans.at(-1).points.at(-1).v;
+  assert.ok(after < risen && after >= 200, `came back down: ${risen} -> ${after} ms`);
+  assert.equal(new Set(plans.map((p) => p.jumpAt)).size, settledJumps, 'still without a gap');
 });

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Double-click this file to start Joint Speaker and open a new party in Chrome.
+# Double-click this file to start Joint Speaker and open a new party in a
+# browser that can share a tab's sound.
 # Keep the Terminal window it opens running during the party; close it to stop.
 
 cd "$(dirname "$0")" || exit 1
@@ -23,6 +24,8 @@ if [ ! -d node_modules ]; then
 fi
 
 open_browser() {
+  # Browsers that can share a tab with its sound, by their names on disk;
+  # otherwise the Mac's default browser.
   for app in "Google Chrome" "Brave Browser" "Microsoft Edge" "Arc"; do
     if [ -d "/Applications/$app.app" ]; then
       open -a "$app" "$URL"

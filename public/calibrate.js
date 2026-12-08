@@ -250,24 +250,36 @@ export function locateProbe(rec, probe, expectAt, beforeMs, afterMs, avoid = [])
  * iPhone they overload the microphone), and a search that includes one finds
  * nothing else. Those stretches are left out when the other phones are looked
  * for.
+ *
+ * Where the listening device hears its own probe also tells how late its
+ * microphone hears everything, so the other phones are looked for around
+ * that, `beforeMs` earlier to `afterMs` later. Their times are still given
+ * from `expectAt`.
  * @param {Array<{sid: string, expectAt: number, variant: number}>} turns
  * @param {string|null} ref  the listening device, if it plays too
+ * @param {number} refBeforeMs, refAfterMs  the window for its own probes
  * @returns {Array<{sid: string, ms: number, snr: number, heard: boolean}>}
  */
-export function locateRound(rec, probes, turns, ref, beforeMs, afterMs) {
+export function locateRound(rec, probes, turns, ref, beforeMs, afterMs, refBeforeMs = beforeMs, refAfterMs = afterMs) {
   const hits = new Array(turns.length).fill(null);
   const loud = [];
+  const own = [];
   turns.forEach((turn, k) => {
     if (ref == null || turn.sid !== ref) return;
     const probe = probes[turn.variant & 1];
-    const hit = locateProbe(rec, probe, turn.expectAt, beforeMs, afterMs);
+    const hit = locateProbe(rec, probe, turn.expectAt, refBeforeMs, refAfterMs);
     hits[k] = hit;
+    if (hit.heard) own.push(hit.ms);
     // Where it is in the recording, with room for its echoes in the room.
     const at = Math.round(turn.expectAt + ((hit.heard ? hit.ms : 0) / 1000) * probe.sampleRate);
     loud.push([at - Math.round(0.005 * probe.sampleRate), at + probe.samples.length + Math.round(0.08 * probe.sampleRate)]);
   });
+  const shiftMs = own.length ? median(own) : 0;
   turns.forEach((turn, k) => {
-    if (!hits[k]) hits[k] = locateProbe(rec, probes[turn.variant & 1], turn.expectAt, beforeMs, afterMs, loud);
+    if (hits[k]) return;
+    const probe = probes[turn.variant & 1];
+    const hit = locateProbe(rec, probe, turn.expectAt + (shiftMs / 1000) * probe.sampleRate, beforeMs, afterMs, loud);
+    hits[k] = { ...hit, ms: hit.ms + shiftMs };
   });
   return turns.map((turn, k) => ({ sid: turn.sid, ...hits[k] }));
 }

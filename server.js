@@ -3,8 +3,8 @@
 // (rooms, the shared clock, the live relay, Auto-sync) is hub.cjs, which the
 // iPhone app runs too.
 //
-// A party can also be a Spotify speaker (spotify.js), when this computer has
-// librespot: Spotify plays into the server and every phone plays it together.
+// A party can also be a receiver (receiver.js), when this computer has
+// librespot: a music app plays into the server and every phone plays it together.
 
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -16,14 +16,14 @@ import { performance } from 'node:perf_hooks';
 import { WebSocketServer } from 'ws';
 import QRCode from 'qrcode';
 import hubModule from './hub.cjs';
-import { SpotifySpeaker, findLibrespot } from './spotify.js';
+import { Receiver, findLibrespot } from './receiver.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const PORT = Number(process.env.PORT) || 3000;
 const MB = 1024 * 1024;
 const LIBRESPOT = findLibrespot();
-const SPOTIFY_CACHE = path.join(os.homedir(), '.joint-speaker', 'spotify'); // the Spotify sign-in
+const RECEIVER_CACHE = path.join(os.homedir(), '.joint-speaker', 'receiver'); // the music service sign-in
 // Behind a hosting provider's proxy (Render, Railway, Fly…) the visitor's
 // address arrives in X-Forwarded-For instead of on the socket.
 const TRUST_PROXY = !!(process.env.TRUST_PROXY || process.env.RENDER || process.env.FLY_APP_NAME || process.env.RAILWAY_ENVIRONMENT);
@@ -37,7 +37,7 @@ for (const [key, name, scale] of [
   ['maxRooms', 'MAX_ROOMS', 1],
   ['maxRoomSpeakers', 'MAX_ROOM_SPEAKERS', 1],
   ['roomsPerIpPerHour', 'ROOMS_PER_IP_PER_HOUR', 1],
-  ['maxSpotifySpeakers', 'MAX_SPOTIFY_SPEAKERS', 1],
+  ['maxReceivers', 'MAX_RECEIVERS', 1],
 ]) {
   if (Number(process.env[name])) limits[key] = Number(process.env[name]) * scale;
 }
@@ -50,8 +50,8 @@ const hub = hubModule.createHub({
   uuid: () => crypto.randomUUID(),
   log: (...args) => console.log(...args),
   timingLog: !!process.env.TIMING_LOG,
-  spotify: LIBRESPOT
-    ? { create: (o) => new SpotifySpeaker({ bin: LIBRESPOT, cacheDir: SPOTIFY_CACHE, ...o }) }
+  receiver: LIBRESPOT
+    ? { create: (o) => new Receiver({ bin: LIBRESPOT, cacheDir: RECEIVER_CACHE, ...o }) }
     : null,
   limits,
 });
@@ -245,7 +245,7 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`  On this computer:   http://localhost:${PORT}`);
   lanAddresses().forEach((f, i) => console.log(`  On phones (Wi-Fi):  ${f.url}  (${f.name}${i ? '' : ', used for the QR code'})`));
   console.log('\n  Phones must be on the same Wi-Fi as this computer.\n');
-  if (LIBRESPOT) console.log('  Spotify speaker: on (librespot found)\n');
+  if (LIBRESPOT) console.log('  Receiver: on (librespot found)\n');
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {

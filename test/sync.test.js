@@ -5,7 +5,8 @@
 // the phones sound before and after Auto-sync, using the rig's own
 // recordings rather than the app's numbers.
 //
-// Needs Google Chrome. Run with: npm test
+// Needs a desktop browser that the test driver can start (see rig/launch.js).
+// Run with: npm test
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,7 +21,7 @@ const spread = (a) => {
 };
 
 const browser = await startBrowser();
-const skip = browser ? false : 'Google Chrome (or the playwright-core package) is not available';
+const skip = browser ? false : 'No browser (or the playwright-core package) is available';
 let server;
 
 test.before(async () => {
@@ -59,7 +60,8 @@ test('phones with hidden speaker delays end up within 1 ms after Auto-sync', { s
   t.diagnostic(sync.list.join(' | '));
   assert.equal(sync.result.error, null);
   assert.equal(sync.result.rows.length, lags.length);
-  assert.ok(sync.result.rows.every((r) => r.ok), 'every speaker was heard in both rounds');
+  assert.ok(sync.result.rows.every((r) => r.ok), 'every speaker was heard');
+  assert.ok(sync.seconds < 7, `Auto-sync is quick: ${sync.seconds.toFixed(1)} s`);
 
   const song = await page.evaluate(() => window.rig.measureSong());
   t.diagnostic(`after, song:   ${fmt(song)}`);
@@ -69,7 +71,7 @@ test('phones with hidden speaker delays end up within 1 ms after Auto-sync', { s
   t.diagnostic(`after, clicks: ${fmt(clicks)}`);
   assert.ok(spread(clicks) < 1, `test clicks within 1 ms, got ${spread(clicks).toFixed(2)}`);
 
-  // Running it again finds everyone already in step, in a single round.
+  // Running it again finds everyone already in step.
   const again = await page.evaluate(async () => {
     const t0 = performance.now();
     const out = await window.rig.autoSync(0);
@@ -78,7 +80,7 @@ test('phones with hidden speaker delays end up within 1 ms after Auto-sync', { s
   t.diagnostic(`second run: ${again.seconds.toFixed(1)} s. ${again.note}`);
   assert.equal(again.result.error, null);
   assert.ok(again.result.rows.every((r) => r.ok && Math.abs(r.moved) < 2), 'nothing needed moving');
-  assert.ok(again.seconds < sync.seconds * 0.75, `a repeat run takes one round: ${again.seconds.toFixed(1)} s vs ${sync.seconds.toFixed(1)} s`);
+  assert.equal(again.rounds, 1, 'one round was enough');
 
   // A phone that plays early (to make up for a slow speaker) must still come
   // back in time after its timing changes in the middle of a song.
@@ -237,4 +239,28 @@ test('when the party delay changes mid-stream, phones move to it together', { sk
   // Compared with how far apart they were before (Auto-sync isn't run here).
   const worst = Math.max(...windows.map((v) => Math.abs(v - steady[1])));
   assert.ok(worst < 1.5, `phones stay together while the delay changes: moved ${worst.toFixed(2)} ms apart`);
+});
+
+test('a live stream plays without clicks, and a timing change moves it without a gap', { skip, timeout: 180000 }, async (t) => {
+  const page = await room(t, { lags: [0, 0], noise: 0 });
+  await page.evaluate(() => window.rig.streamFromHost(true, { tone: true }));
+  await page.evaluate(() => window.rig.sleep(6000));
+  const steady = await page.evaluate(async () => window.rig.clicks((await window.rig.record(3000))[1]));
+  t.diagnostic(`steady: ${steady.perSecond.toFixed(1)} clicks a second, worst ${steady.worst.toFixed(4)}, silent ${steady.silentMs.toFixed(1)} ms`);
+  assert.ok(steady.perSecond < 1, `no clicks where packets join: ${steady.perSecond.toFixed(1)} a second`);
+  assert.equal(steady.silentMs, 0, 'never silent');
+
+  // Auto-sync tells the phone to play 25 ms earlier, mid-stream.
+  const moved = await page.evaluate(async () => {
+    const p = window.rig.phones[1];
+    const recording = window.rig.record(2000);
+    await window.rig.sleep(600);
+    p.S.scheduler.nudgeMs += 25;
+    p.S.live.retime();
+    return window.rig.clicks((await recording)[1]);
+  });
+  t.diagnostic(`timing change: ${moved.perSecond.toFixed(1)} clicks a second, silent ${moved.silentMs.toFixed(1)} ms`);
+  assert.ok(moved.silentMs < 1, `no gap when the timing changes: silent ${moved.silentMs.toFixed(1)} ms`);
+  assert.ok(moved.perSecond <= 2, 'one short crossfade, not a burst of clicks');
+  await page.evaluate(() => window.rig.streamFromHost(false));
 });

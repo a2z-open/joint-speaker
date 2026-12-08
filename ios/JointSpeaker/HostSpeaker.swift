@@ -2,9 +2,9 @@ import AVFoundation
 import os
 
 /// EXPERIMENTAL — makes this iPhone one of the party's speakers while it is
-/// also the one streaming Spotify.
+/// also the one streaming the music app.
 ///
-/// The problem: Spotify plays out of this iPhone straight away, but the other
+/// The problem: the music app plays out of this iPhone straight away, but the other
 /// phones can only play that sound a moment later, so this iPhone is always
 /// ahead. iOS has no switch to delay or silence another app.
 ///
@@ -12,12 +12,14 @@ import os
 /// sound path, the one phone and video calls use. Three things that iOS does
 /// for calls then work in our favour:
 ///   1. The call path has a volume of its own, separate from the ordinary
-///      volume that Spotify uses. So the app turns the ordinary volume down to
-///      its last step, which all but silences Spotify's own, too-early sound,
-///      and plays the party's sound at the call volume (see silenceOtherApps).
-///      The broadcast still receives Spotify's sound at full level.
+///      volume that the music app uses. So the app turns the ordinary volume down
+///      to its last step, which all but silences the music app's own, too-early
+///      sound, and plays the party's sound at the call volume (see silenceOtherApps).
+///      The broadcast still receives the music app's sound at full level.
 ///   2. While a voice-chat path is running, iOS also turns other apps' sound
-///      down ("ducking"), which quietens Spotify further.
+///      down ("ducking"). That reaches the broadcast too and made every guest
+///      quieter, so ducking is kept at its lightest; the low ordinary volume
+///      already silences the music app here.
 ///   3. Screen broadcasts don't record call audio, so what this iPhone plays
 ///      should not be streamed back to the party as an echo.
 /// None of this is documented behaviour, so it sits behind a switch, watches
@@ -53,17 +55,17 @@ actor HostSpeaker {
   private var idleSince: Double?
   private var calMutedUntil: Double?
   private let recorder = MicRecorder()
-  private var listenCentreMs = 0.0  // where the first Auto-sync round found the reference
   private var micBusy = false  // the microphone is recording (Auto-sync or a scan)
   private var lastListen: (facts: [String: Any], pcm: Data)?  // the last Auto-sync recording (debug builds)
   private var lastDelay = 0.0
   private let board = DebugBoard.shared
 
-  // Quietening Spotify with the ordinary volume (see silenceOtherApps).
+  // Quietening the music app with the ordinary volume (see silenceOtherApps).
   private var useVolumeTrick = true
   private var quietVolume: Float = 0.0625  // one press of the volume button above silent
   private var quietened = false  // this run turned the ordinary volume down
   private var separateVolumes: Bool?  // whether iOS kept a volume of its own for the call path
+  private var callVolumeBefore: Float?  // the call volume before this run raised it, put back at the end
   private var trickFailed = false  // it silenced the stream too: not again until the app restarts
   private var mode = AVAudioSession.Mode.voiceChat
   /// An experiment (set from the diagnostics page): keep the call path's voice
@@ -71,6 +73,10 @@ actor HostSpeaker {
   /// music and this iPhone's own Auto-sync probe then take exactly the same
   /// way out, so what Auto-sync measures is what the music does.
   private var alwaysBypass = false
+  /// Debug builds: Loud mode held on or off for a measurement, whatever the party says.
+  private var loudHeld: Bool?
+  /// The party's own Loud mode setting, last heard.
+  private var partyLoud = true
 
   // Watching for trouble while playing (see watchTheStream).
   private enum FeedbackCheck: String { case waiting, checking, clear, found }
@@ -90,6 +96,7 @@ actor HostSpeaker {
   private static let nudgeKey = "hostSpeakerNudgeMs"
   private static let idKey = "hostSpeakerClientId"
   private static let savedVolumeKey = "volumeBeforePlayingAlong"
+  private static let savedCallVolumeKey = "callVolumeBeforePlayingAlong"
 
   /// Turns this iPhone's own speaker on for `target`, or off with nil.
   func set(_ wanted: Target?, report: @escaping @Sendable (Status, String?) -> Void) async {
@@ -98,6 +105,7 @@ actor HostSpeaker {
       report(wanted == nil ? .off : engine == nil ? .starting : .on, nil)
       return
     }
+    await putCallVolumeBack()
     stopEverything()
     guard let wanted else {
       await restoreVolume()
@@ -132,6 +140,8 @@ actor HostSpeaker {
     report(.on, nil)
     runner = Task { await self.keepConnected(to: wanted) }
   }
+
+  private func reportOff() { report?(.off, nil) }
 
   /// Auto-sync with this iPhone doing the listening: its microphone is on
   /// anyway, and unlike a phone on a plain Wi-Fi page it is allowed to use it.
@@ -174,10 +184,10 @@ actor HostSpeaker {
     engine = nil
   }
 
-  // MARK: Quietening Spotify
+  // MARK: Quietening the music app
 
   /// Step one of playing along, before the call path starts: turn the
-  /// iPhone's ordinary volume down to its last step. Spotify's own sound,
+  /// iPhone's ordinary volume down to its last step. The music app's own sound,
   /// which is always too early, is then all but silent, while the broadcast
   /// still receives it at full level. The volume from before is remembered
   /// and put back when this iPhone stops playing along (restoreVolume).
@@ -199,17 +209,41 @@ actor HostSpeaker {
   }
 
   /// Step two, once the call path runs: "the volume" is now the call volume.
-  /// Set it to what the ordinary volume was, so the party is as loud here as
-  /// the person had their iPhone.
+  /// The call path plays quieter than music does, so it goes to full volume.
+  /// (If iOS keeps one volume for both, full would bring the music app's early sound
+  /// back too, so then it gets what the ordinary volume was.)
   private func raiseOwnVolume() async {
     guard quietened else { return }
     try? await Task.sleep(for: .milliseconds(250))  // iOS reports the new path's volume a moment later
     let found = SystemVolume.now
     // If the call path has its own volume, it isn't the tiny one just set.
     separateVolumes = abs(found - quietVolume) > 0.04
-    let wanted = max(0.5, UserDefaults.standard.float(forKey: Self.savedVolumeKey))
+    let defaults = UserDefaults.standard
+    if separateVolumes == true {
+      // Remembered (also across a crash), so the next phone call isn't loud.
+      if defaults.object(forKey: Self.savedCallVolumeKey) == nil { defaults.set(found, forKey: Self.savedCallVolumeKey) }
+      callVolumeBefore = defaults.float(forKey: Self.savedCallVolumeKey)
+    }
+    let wanted = separateVolumes == true ? 1 : max(0.5, defaults.float(forKey: Self.savedVolumeKey))
     let result = await SystemVolume.shared.set(wanted)
-    board.log("volume: call-path volume \(found) -> \(result.now) (\(result.ok ? "ok" : "iOS did NOT take it")). \(separateVolumes == true ? "iOS keeps the two volumes apart: Spotify stays quiet." : "The two volumes look like ONE: Spotify is only turned down by iOS, not silenced.")")
+    board.log("volume: call-path volume \(found) -> \(result.now) (\(result.ok ? "ok" : "iOS did NOT take it")). \(separateVolumes == true ? "iOS keeps the two volumes apart: the music app stays quiet." : "The two volumes look like ONE: the music app is only turned down by iOS, not silenced.")")
+  }
+
+  /// Puts the call volume back the way it was before this iPhone played
+  /// along. Only possible while the call path still runs, so just before it stops.
+  private func putCallVolumeBack() async {
+    guard engine != nil, let before = callVolumeBefore else { return }
+    callVolumeBefore = nil
+    let result = await SystemVolume.shared.set(before)
+    if result.ok { UserDefaults.standard.removeObject(forKey: Self.savedCallVolumeKey) }
+    board.log("volume: call volume back to \(result.now) (\(result.ok ? "ok" : "iOS did not take it"))")
+  }
+
+  /// Stops playing along and puts both volumes back.
+  private func stopPlayingAlong() async {
+    await putCallVolumeBack()
+    stopEverything()
+    await restoreVolume()
   }
 
   /// Puts the ordinary volume back the way it was before this iPhone played
@@ -283,7 +317,7 @@ actor HostSpeaker {
       musicSeconds = input.peak >= 0.02 ? musicSeconds + 1 : 0
     } else {
       musicSeconds = 0
-      // Silence only matters while another app (Spotify) says it is playing.
+      // Silence only matters while another app (the music app) says it is playing.
       silentSeconds = AVAudioSession.sharedInstance().isOtherAudioPlaying ? silentSeconds + 1 : 0
     }
     // Quick to undo the volume change, slow to give up playing along.
@@ -303,15 +337,14 @@ actor HostSpeaker {
       trickFailed = true
       quietened = false
       let saved = UserDefaults.standard.float(forKey: Self.savedVolumeKey)
-      board.log("WATCH: Spotify is playing but the stream is silent. Putting the ordinary volume back to \(saved), in case the low volume is why.")
+      board.log("WATCH: the music app is playing but the stream is silent. Putting the ordinary volume back to \(saved), in case the low volume is why.")
       // (The remembered volume stays: it is put back exactly when this stops.)
       let facts = await setOrdinaryVolume(max(0.3, saved))
       board.log("WATCH: \(DebugBoard.json(facts))")
       return
     }
-    board.log("WATCH: Spotify is playing but the stream stays silent while this iPhone plays along. Switching this iPhone's speaker off.")
-    stopEverything()
-    await restoreVolume()
+    board.log("WATCH: the music app is playing but the stream stays silent while this iPhone plays along. Switching this iPhone's speaker off.")
+    await stopPlayingAlong()
     report?(.failed, "iOS stopped passing on the music while this iPhone played along.")
   }
 
@@ -332,7 +365,7 @@ actor HostSpeaker {
     func giveUp() {
       // No answer this time (the music stopped, or Auto-sync began). Try
       // again later, but don't keep interrupting this iPhone for it.
-      feedback = feedbackPauses >= 3 ? .clear : .waiting
+      feedback = feedbackPauses >= 1 ? .clear : .waiting
       musicSeconds = 0
       if calMutedUntil == nil { buffer.setMuted(false) }
     }
@@ -341,7 +374,9 @@ actor HostSpeaker {
     let from = max(30, delay - 100)
     let to = delay + 60
     let first = await repeatNow(seconds: 3, from, to)
-    guard let loud = first.echo, loud.gain >= 0.25 else {
+    // Only a strong repeat is worth a pause to test: a real loop builds up to
+    // full strength, while songs often repeat themselves a little.
+    guard let loud = first.echo, loud.gain >= 0.5 else {
       feedback = .clear
       board.log("WATCH: no feedback loop (strongest repeat near the party delay: \(first.echo.map { String(format: "%.2f at %.0f ms", $0.gain, $0.lagMs) } ?? "none"))")
       return
@@ -378,8 +413,7 @@ actor HostSpeaker {
     }
     feedback = .found
     board.log("WATCH: FEEDBACK LOOP. The repeat stops when this iPhone is quiet and comes back when it plays. Switching this iPhone's speaker off.")
-    stopEverything()
-    await restoreVolume()
+    await stopPlayingAlong()
     report?(.failed, "This iPhone’s own sound was getting into the stream (an echo that keeps building), so it stopped playing along.")
   }
 
@@ -387,7 +421,7 @@ actor HostSpeaker {
 
   private func startEngine() throws {
     let session = AVAudioSession.sharedInstance()
-    // Voice chat, out of the loudspeaker, without pausing Spotify.
+    // Voice chat, out of the loudspeaker, without pausing the music app.
     try session.setCategory(.playAndRecord, mode: mode, options: [.mixWithOthers, .defaultToSpeaker])
     try session.setActive(true)
 
@@ -397,9 +431,9 @@ actor HostSpeaker {
     input.isVoiceProcessingAGCEnabled = false
     input.isVoiceProcessingInputMuted = true  // the microphone's sound is never used
     input.isVoiceProcessingBypassed = alwaysBypass
-    // Turn other apps (Spotify) down as far as iOS allows, all the time.
+    // Duck other apps as little as iOS allows: ducking quietens the broadcast, so every guest.
     input.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
-      enableAdvancedDucking: false, duckingLevel: .max)
+      enableAdvancedDucking: false, duckingLevel: .min)
 
     let hardware = engine.outputNode.inputFormat(forBus: 0)
     let rate = hardware.sampleRate > 0 ? hardware.sampleRate : session.sampleRate
@@ -504,12 +538,21 @@ actor HostSpeaker {
   }
 
   /// Silences (or brings back) this iPhone's party sound, so a microphone
-  /// outside the app can hear the other phones, and Spotify's own sound, alone.
+  /// outside the app can hear the other phones, and the music app's own sound, alone.
   func debugMute(_ on: Bool) -> String {
     guard engine != nil else { return DebugBoard.json(["error": "The speaker isn't on"]) }
     buffer.setMuted(on)
     board.log("mute (remote): \(on)")
     return DebugBoard.json(["muted": on])
+  }
+
+  /// Holds this iPhone's Loud mode on or off for a measurement (nil: follow
+  /// the party again). Only this iPhone changes; guests keep the party's setting.
+  func debugLoud(_ on: Bool?) -> String {
+    loudHeld = on
+    buffer.setLoud(on ?? partyLoud)
+    board.log("loud (remote): \(on.map { $0 ? "on" : "off" } ?? "party")")
+    return DebugBoard.json(["loud": on.map { $0 ? "on" : "off" } ?? "party"])
   }
 
   /// Changes how the speaker starts next time: the kind of call path,
@@ -534,7 +577,7 @@ actor HostSpeaker {
   // MARK: Measuring what is really heard
 
   /// Listens for a few seconds while music plays and finds every copy of it
-  /// at this iPhone's microphone: Spotify's own sound, straight from the
+  /// at this iPhone's microphone: the music app's own sound, straight from the
   /// speaker, and each phone's delayed party sound. `raw` turns the call
   /// path's echo cancelling off for the recording, so this iPhone's own party
   /// sound shows too. Returns JSON for the diagnostics page.
@@ -630,8 +673,7 @@ actor HostSpeaker {
     }
     // The party ended on its own (not: this speaker was switched off or restarted).
     if !Task.isCancelled, self.target == target {
-      stopEverything()
-      Task { await self.restoreVolume() }
+      await stopPlayingAlong()
       report?(.off, nil)
     }
   }
@@ -683,6 +725,10 @@ actor HostSpeaker {
         lastDelay = delay
         buffer.setDelay(delay)
       }
+      if let loud = state["loud"] as? Bool {
+        partyLoud = loud
+        buffer.setLoud(loudHeld ?? loud)
+      }
       if let plan = state["delayPlan"] as? [String: Any], let raw = plan["points"] as? [[String: Any]] {
         let points = raw.compactMap { p -> (at: Double, v: Double)? in
           guard let at = p["at"] as? Double, let v = p["v"] as? Double else { return nil }
@@ -711,12 +757,17 @@ actor HostSpeaker {
     return false
   }
 
-  /// Auto-sync: go quiet, play this iPhone's probe on its turn, and take the
-  /// correction the listening device measured.
+  /// Auto-sync: go quiet just before the probes, play this iPhone's probe on
+  /// its turn, and take the correction the listening device measured.
   private func handleSync(_ m: [String: Any]) {
     switch m["op"] as? String {
     case "run":
-      buffer.setMuted(true)
+      // The music plays on until just before the first probe can be heard.
+      if let quietAt = m["quietAt"] as? Double {
+        buffer.setQuiet(from: quietAt)
+      } else {
+        buffer.setMuted(true)
+      }
       if let end = m["end"] as? Double, let offset = clock.offset {
         calMutedUntil = end - offset + 14_000
       } else {
@@ -736,6 +787,7 @@ actor HostSpeaker {
         UserDefaults.standard.set(nudge, forKey: Self.nudgeKey)
       }
     case "done":
+      buffer.setQuiet(from: nil)
       buffer.setMuted(false)
       calMutedUntil = nil
       board.log("sync: finished. \(DebugBoard.json(["error": m["error"] ?? NSNull(), "rows": m["rows"] ?? []]))")
@@ -768,17 +820,26 @@ actor HostSpeaker {
       return (sid, at, turn["variant"] as? Int ?? 0)
     }
     let ref = listen["ref"] as? String
-    let before = listen["beforeMs"] as? Double ?? 300
-    let after = listen["afterMs"] as? Double ?? 1100
+    let window = ListenWindow(
+      before: listen["beforeMs"] as? Double ?? 300, after: listen["afterMs"] as? Double ?? 1100,
+      refBefore: listen["refBeforeMs"] as? Double, refAfter: listen["refAfterMs"] as? Double)
     let wait = max(0, end - offset - ServerClock.localMs() + 300)
     Task {
       try? await Task.sleep(for: .milliseconds(Int(wait)))
-      await self.finishListening(id: id, round: round, turns: turns, ref: ref, before: before, after: after, offset: offset)
+      await self.finishListening(id: id, round: round, turns: turns, ref: ref, window: window, offset: offset)
     }
   }
 
+  /// Where to look for each probe, in ms from where it is due (see SyncEar.locateRound).
+  private struct ListenWindow: Sendable {
+    var before: Double
+    var after: Double
+    var refBefore: Double?
+    var refAfter: Double?
+  }
+
   private func finishListening(
-    id: String, round: Int, turns: [(sid: String, at: Double, variant: Int)], ref: String?, before: Double, after: Double,
+    id: String, round: Int, turns: [(sid: String, at: Double, variant: Int)], ref: String?, window: ListenWindow,
     offset: Double
   ) async {
     micBusy = false
@@ -791,10 +852,8 @@ actor HostSpeaker {
     guard recording.rate > 0, !recording.samples.isEmpty else {
       return board.log("sync: the microphone recorded NOTHING (engine running: \(engine.isRunning))")
     }
-    // The microphone delays everything it hears by the same unknown amount.
-    // The first, wide round doesn't care; the narrow second round is centred
-    // on where the first one found the reference.
-    let centre = round == 0 ? 0 : listenCentreMs
+    // The microphone delays everything it hears by the same unknown amount;
+    // locateRound learns it from this iPhone's own probe.
     #if DEBUG
       // Kept for the diagnostics page: what the microphone heard in this round.
       var pcm = Data(capacity: recording.samples.count * 2)
@@ -803,11 +862,12 @@ actor HostSpeaker {
       }
       lastListen = (
         [
-          "rate": recording.rate, "round": round, "ref": ref ?? NSNull(), "beforeMs": before, "afterMs": after, "centreMs": centre,
+          "rate": recording.rate, "round": round, "ref": ref ?? NSNull(), "beforeMs": window.before, "afterMs": window.after,
+          "refBeforeMs": window.refBefore ?? window.before, "refAfterMs": window.refAfter ?? window.after,
           "turns": turns.map { turn in
             [
               "sid": turn.sid, "variant": turn.variant,
-              "expectAt": ((turn.at + centre - offset) / 1000 - recording.startHostSec) * recording.rate,
+              "expectAt": ((turn.at - offset) / 1000 - recording.startHostSec) * recording.rate,
             ] as [String: Any]
           },
         ], pcm
@@ -817,25 +877,23 @@ actor HostSpeaker {
       let probes = [SyncEar.makeProbe(rate: recording.rate, variant: 0), SyncEar.makeProbe(rate: recording.rate, variant: 1)]
       // Where each probe would start in the recording if its phone were exactly on time.
       let expected = turns.map { turn in
-        (sid: turn.sid, expectAt: ((turn.at + centre - offset) / 1000 - recording.startHostSec) * recording.rate, variant: turn.variant)
+        (sid: turn.sid, expectAt: ((turn.at - offset) / 1000 - recording.startHostSec) * recording.rate, variant: turn.variant)
       }
-      let slots = SyncEar.locateRound(recording.samples, probes: probes, turns: expected, ref: ref, beforeMs: before, afterMs: after)
-        .map { slot -> SyncEar.Slot in
-          var slot = slot
-          slot.hit.ms += centre
-          return slot
-        }
+      let slots = SyncEar.locateRound(
+        recording.samples, probes: probes, turns: expected, ref: ref, beforeMs: window.before, afterMs: window.after,
+        refBeforeMs: window.refBefore, refAfterMs: window.refAfter)
       return (SyncEar.solve(slots, ref: ref), slots)
     }.value
     var loudest: Float = 0
     for v in recording.samples { loudest = max(loudest, abs(v)) }
     let heard = measured.map { "\($0.sid == ref ? "me" : String($0.sid.prefix(4))): \($0.hit.heard ? String(format: "%.1f ms", $0.hit.ms) : "not heard") (snr \(Int($0.hit.snr)))" }
-    board.log("sync: round \(round + 1) heard [\(heard.joined(separator: ", "))], reference \(solved.ref), mic \(String(format: "%.1f", Double(recording.samples.count) / recording.rate)) s at \(Int(recording.rate)) Hz, peak \(String(format: "%.3f", loudest))")
-    if round == 0 { listenCentreMs = solved.centre }
+    board.log("sync: round \(round + 1) heard [\(heard.joined(separator: ", "))], reference \(solved.ref), own probe drift \(solved.drift.map { String(format: "%.2f ms", $0) } ?? "-"), mic \(String(format: "%.1f", Double(recording.samples.count) / recording.rate)) s at \(Int(recording.rate)) Hz, peak \(String(format: "%.3f", loudest))")
     let rows = solved.rows.map { row -> [String: Any] in
       ["sid": row.sid, "delta": row.delta.map { $0 as Any } ?? NSNull(), "snr": Int(row.snr.rounded())]
     }
-    try? await socket.send(.string(Self.json(["type": "cal", "op": "result", "id": id, "round": round, "ref": solved.ref, "rows": rows])))
+    var result: [String: Any] = ["type": "cal", "op": "result", "id": id, "round": round, "ref": solved.ref, "rows": rows]
+    if let drift = solved.drift { result["drift"] = drift }
+    try? await socket.send(.string(Self.json(result)))
   }
 
   /// The last Auto-sync recording, for the diagnostics page: what the
@@ -876,10 +934,11 @@ actor HostSpeaker {
       // The broadcast stopped: let go of the sound path (and the microphone
       // light) instead of playing silence for hours.
       if let idleSince, now - idleSince > 20_000 {
-        stopEverything()
         // In a task of its own: this one ends with the connection.
-        Task { await self.restoreVolume() }
-        report?(.off, nil)
+        Task {
+          await self.stopPlayingAlong()
+          await self.reportOff()
+        }
         return
       }
       let input = buffer.takeInput()

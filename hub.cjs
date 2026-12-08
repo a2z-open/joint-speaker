@@ -16,7 +16,7 @@
 //   host     — runs the party (a laptop browser, or the iPhone app's page)
 //   listener — a phone that plays along
 //   source   — the iPhone app's screen-broadcast extension, which sends the
-//              sound of whatever app is playing (Spotify, YouTube…). It proves
+//              sound of whatever app is playing (any music or video app). It proves
 //              it belongs to the party with the host key.
 //
 // This is a CommonJS file on purpose: JavaScriptCore has no module loader.
@@ -31,7 +31,8 @@
  * @param {() => string} env.uuid
  * @param {(...a: any[]) => void} [env.log]
  * @param {boolean} [env.timingLog]
- * @param {{create: (o: object) => {start(): void, stop(): void}}|null} [env.spotify]
+ * @param {{create: (o: object) => {start(): void, stop(): void}}|null} [env.receiver]
+ *   a separate program that lets a music app play into the party (laptop only)
  * @param {object} [env.limits]
  */
 function createHub(env) {
@@ -45,7 +46,7 @@ function createHub(env) {
       maxRooms: 300,
       maxRoomSpeakers: 40,
       roomsPerIpPerHour: 20,
-      maxSpotifySpeakers: 3,
+      maxReceivers: 3,
     },
     env.limits,
   );
@@ -54,45 +55,72 @@ function createHub(env) {
   const MAX_ROOMS = limits.maxRooms;
   const MAX_ROOM_SPEAKERS = limits.maxRoomSpeakers;
   const ROOMS_PER_IP_PER_HOUR = limits.roomsPerIpPerHour;
-  const MAX_SPOTIFY_SPEAKERS = limits.maxSpotifySpeakers;
+  const MAX_RECEIVERS = limits.maxReceivers;
   const MAX_MESSAGES_PER_SECOND = 60; // text messages; audio packets are checked separately
   const PLAY_LEAD_MS = 1000; // how far in the future a "play" starts, so every phone can schedule it
   const SEEK_LEAD_MS = 700;
   const PAUSE_LEAD_MS = 250;
   const MAX_CLIENT_BACKLOG = 1 << 20; // skip live packets for phones that can't keep up
-  // While an iPhone streams, Spotify already plays on that iPhone, so the other
-  // phones play as soon after it as the network allows. Each phone reports the
-  // smallest delay that would have played its recent sound in time; the party
-  // uses the largest of those plus a little headroom.
-  const FAST_START_MS = 350; // until the phones have reported
-  const FAST_HEADROOM_MS = 25;
-  const FAST_MIN_MS = 40;
-  const FAST_SETTLE_MS = 8000; // jump straight to the measured delay this soon after going live
+  // While an iPhone streams, every phone plays its sound a set time after it
+  // was captured: the party's delay. The host iPhone plays that same delayed
+  // sound too (the music app's own, early sound is turned right down there), so a
+  // short delay buys nothing anyone hears, while a phone that runs out of
+  // sound is heard as a gap. So the party holds one steady delay with real
+  // headroom over what the phones need. Each phone reports the smallest delay
+  // that would have played its recent sound in time.
+  const FAST_START_MS = 450; // until the phones have reported
+  const FAST_HEADROOM_MS = 100;
+  const FAST_MIN_MS = 200;
+  const FAST_SETTLE_MS = 6000; // just went live: go straight to what the phones need
+  const NEED_MEMORY_MS = 90_000; // how long a phone's bad moments count
+  // One hiccup (a stall at the source, a burst on the Wi-Fi) is forgiven:
+  // raising the delay afterwards can't save that sound, and the rise would
+  // only add a second gap. A phone reports its worst moment of the last few
+  // seconds, so one hiccup shows in this much of its reports. Two count.
+  const NEED_FORGIVE_MS = 7_000;
+  const FAST_CALM_MS = 45_000; // no rise for this long before the delay comes down
+  const FAST_STEP_DOWN_MS = 10;
   // The party's delay changes as one shared plan: a list of points (server
   // time when the sound is heard, delay in ms), straight lines between them.
   // Every phone follows the same plan, so they all move together, even while
-  // the delay changes. Small changes slide in at 0.3% speed (inaudible); big
-  // ones, or a phone cutting out, jump at once.
+  // the delay changes. Coming down slides in at 0.3% speed (inaudible). Going
+  // up slides in at 1.5% slower for a few seconds, instead of a gap. Only a
+  // very big change jumps.
   const RAMP_SPEED = 0.003;
   const RAMP_MAX_MS = 60;
+  const RAMP_UP_SPEED = 0.015;
+  const RAMP_UP_MAX_MS = 160;
   const RAMP_LEAD_MS = 300; // after the sound already queued on every phone
   // Auto-sync: one device listens while each phone in turn plays a short probe.
-  // Two rounds: the first finds every phone however far off it is (a Bluetooth
-  // speaker can be most of a second late), the second fine-tunes and checks.
-  const CAL_ROUNDS = [
-    { slotMs: 850, beforeMs: 300, afterMs: 1100, tailMs: 700 },
-    { slotMs: 500, beforeMs: 80, afterMs: 80, tailMs: 150 },
-  ];
+  // The music goes quiet only while the probes play, so a run should be short.
+  // The quick round looks for every phone near where a phone's own speaker
+  // puts it. Only a phone it doesn't hear (a Bluetooth speaker can be most of
+  // a second late) gets the wide round. Both windows are measured from where
+  // the listening device heard its own probe, which also tells it how late
+  // its own microphone is.
+  const CAL_ROUNDS = {
+    quick: { slotMs: 450, beforeMs: 120, afterMs: 300, refBeforeMs: 150, refAfterMs: 600, tailMs: 350 },
+    wide: { slotMs: 850, beforeMs: 300, afterMs: 1100, refBeforeMs: 300, refAfterMs: 1100, tailMs: 700 },
+  };
   // Warning every phone gets before the first probe: enough for the message to
   // arrive, plus however early the earliest phone plays (its timing offset).
-  const CAL_LEAD_MIN_MS = 1300;
-  const CAL_LEAD_SPARE_MS = 700;
-  const CAL_CLOSE_MS = 2; // after round 1, phones this close need no second round
-  const CAL_MAX_PHONES = 30; // per run; ~40 s at most
+  const CAL_LEAD_MIN_MS = 800;
+  const CAL_LEAD_SPARE_MS = 500;
+  // The music fades out this long before the first probe can be heard.
+  const CAL_QUIET_BEFORE_MS = 100;
+  // The listening device hears its own probe first and last. A phone's
+  // microphone and speaker share one clock, so those two readings agree to a
+  // fraction of a ms; when they don't, the recording skipped (a dropped bit
+  // of microphone sound), every reading after the skip is off, and the round
+  // is played again instead of trusted.
+  const CAL_SLIP_MS = 1.5;
+  const CAL_SLIP_RETRIES = 2;
+  const CAL_MAX_PHONES = 30; // per run
   // Auto-sync that starts by itself, when a device says it can listen at any
   // moment (the iPhone app, while it plays along).
-  const AUTO_SYNC_WAIT_MS = 3500; // a phone that just started playing settles first
+  const AUTO_SYNC_WAIT_MS = 1500; // a phone that just started playing settles first
   const AUTO_SYNC_GAP_MS = 6000; // between one run and the next
+  const AUTO_SYNC_RETRY_MS = 30_000; // before a phone that wasn't heard is tried again
   const AUTO_SYNC_TRIES = 2; // per phone; after that it waits for someone to tap Sync
 
   /** @type {Map<string, Room>} */
@@ -114,15 +142,15 @@ function createHub(env) {
       host: null,
       clients: new Set(),
       source: null, // the iPhone app's broadcast extension, when it's connected
-      spotify: null, // a SpotifySpeaker while the party is a Spotify speaker
-      spotifyPlaying: false,
+      receiver: null, // the receiver program, while a music app can play into the party
+      receiverPlaying: false,
       delay: 1000, // the host's choice, for a laptop sharing a tab
       delayPlan: { points: [{ at: 0, v: 1000 }], jumpAt: 0 }, // how the delay moves; see planDelay
       delayJump: false, // the next change must jump (a phone is cutting out)
       fastDelay: FAST_START_MS, // set automatically while an iPhone streams
       fastSince: 0,
       fastChangedAt: 0,
-      loud: false, // Loud mode: every phone runs a loudness boost on the audio
+      loud: true, // Loud mode (on unless the host turns it off): every phone runs a loudness boost
       live: { on: false, by: null }, // by: 'host' (tab share) or 'source' (iPhone)
       track: null, // { id, name, type, data }
       playback: { playing: false, startAt: 0, offset: 0, pauseAt: 0 },
@@ -148,11 +176,11 @@ function createHub(env) {
       loud: room.loud,
       live: room.live,
       source: !!room.source,
-      spotify: {
-        available: !!env.spotify,
-        on: !!room.spotify,
-        name: spotifyName(room),
-        playing: room.spotifyPlaying,
+      receiver: {
+        available: !!env.receiver,
+        on: !!room.receiver,
+        name: receiverName(room),
+        playing: room.receiverPlaying,
       },
       track: room.track
         ? { id: room.track.id, name: room.track.name, url: `/track/${room.code}/${room.track.id}` }
@@ -225,11 +253,11 @@ function createHub(env) {
   }
 
   /**
-   * Live sound that nobody hears first — the iPhone's broadcast (Spotify already
-   * plays there) or the Spotify speaker (everyone plays the same copy) — plays
+   * Live sound that nobody hears first — the iPhone's broadcast (the music app
+   * already plays there) or the receiver (everyone plays the same copy) — plays
    * as soon after capture as the phones allow.
    */
-  const isFast = (by) => by === 'source' || by === 'spotify';
+  const isFast = (by) => by === 'source' || by === 'receiver';
 
   /** How long after capture every phone plays live sound. */
   function liveDelay(room) {
@@ -257,7 +285,8 @@ function createHub(env) {
     // Start after everything the phones have already queued.
     const start = t + planValue(plan.points, t) + RAMP_LEAD_MS;
     const from = planValue(plan.points, start);
-    if (jump || Math.abs(target - from) > RAMP_MAX_MS || !room.live.on) {
+    const up = target > from;
+    if (jump || Math.abs(target - from) > (up ? RAMP_UP_MAX_MS : RAMP_MAX_MS) || !room.live.on) {
       room.delayPlan = { points: [{ at: t, v: target }], jumpAt: t };
       return room.delayPlan;
     }
@@ -269,60 +298,60 @@ function createHub(env) {
         ...(anchor ? [anchor] : []),
         ...recent,
         { at: start, v: from },
-        { at: start + Math.abs(target - from) / RAMP_SPEED, v: target },
+        { at: start + Math.abs(target - from) / (up ? RAMP_UP_SPEED : RAMP_SPEED), v: target },
       ],
       jumpAt: plan.jumpAt,
     };
     return room.delayPlan;
   }
 
-  const spotifyName = (room) => `Joint Speaker ${room.code}`;
+  const receiverName = (room) => `Joint Speaker ${room.code}`;
 
-  /** Make the party a Spotify speaker: it appears in Spotify's list of speakers. */
-  function startSpotify(room) {
-    if (room.spotify) return true;
-    if (!env.spotify) return false;
+  /** Start the receiver: the party appears in a music app's list of speakers. */
+  function startReceiver(room) {
+    if (room.receiver) return true;
+    if (!env.receiver) return false;
     let running = 0;
-    for (const r of rooms.values()) if (r.spotify) running++;
-    if (running >= MAX_SPOTIFY_SPEAKERS) return false;
-    const speaker = env.spotify.create({
-      name: spotifyName(room),
+    for (const r of rooms.values()) if (r.receiver) running++;
+    if (running >= MAX_RECEIVERS) return false;
+    const receiver = env.receiver.create({
+      name: receiverName(room),
       now,
       onPacket: (packet) => {
-        if (!(room.live.on && room.live.by === 'spotify')) return;
-        // Every phone plays it — the host's too, since nobody hears Spotify directly.
+        if (!(room.live.on && room.live.by === 'receiver')) return;
+        // Every phone plays it — the host's too, since nobody hears the music app directly.
         for (const c of everyone(room)) {
           if (c.readyState === 1 && c.bufferedAmount < MAX_CLIENT_BACKLOG) c.send(packet, { binary: true });
         }
       },
       onPlaying: (playing) => {
-        room.spotifyPlaying = playing;
+        room.receiverPlaying = playing;
         broadcastState(room);
       },
       onExit: () => {
-        if (room.spotify !== speaker) return;
-        room.spotify = null;
-        room.spotifyPlaying = false;
-        if (room.live.by === 'spotify') room.live = { on: false, by: null };
+        if (room.receiver !== receiver) return;
+        room.receiver = null;
+        room.receiverPlaying = false;
+        if (room.live.by === 'receiver') room.live = { on: false, by: null };
         broadcastState(room);
       },
     });
-    room.spotify = speaker;
-    speaker.start();
-    setLive(room, true, 'spotify');
+    room.receiver = receiver;
+    receiver.start();
+    setLive(room, true, 'receiver');
     return true;
   }
 
-  function stopSpotify(room) {
-    const speaker = room.spotify;
-    if (!speaker) return;
-    room.spotify = null;
-    room.spotifyPlaying = false;
-    speaker.stop();
+  function stopReceiver(room) {
+    const receiver = room.receiver;
+    if (!receiver) return;
+    room.receiver = null;
+    room.receiverPlaying = false;
+    receiver.stop();
   }
 
   function deleteRoom(code, room) {
-    stopSpotify(room);
+    stopReceiver(room);
     clearTimeout(room.autoTimer);
     room.autoTimer = null;
     rooms.delete(code);
@@ -336,9 +365,13 @@ function createHub(env) {
       room.fastDelay = FAST_START_MS;
       room.fastSince = t;
       room.fastChangedAt = t;
-      for (const c of everyone(room)) c.info.need = null;
+      room.fastRoseAt = 0;
+      for (const c of everyone(room)) {
+        c.info.need = null;
+        c.info.needs = [];
+      }
     }
-    if (wasBy === 'spotify' && !(on && by === 'spotify')) stopSpotify(room);
+    if (wasBy === 'receiver' && !(on && by === 'receiver')) stopReceiver(room);
     room.live = on ? { on: true, by } : { on: false, by: null };
     if (on && room.playback.playing) {
       room.playback = { playing: false, startAt: 0, offset: currentPos(room, t), pauseAt: t };
@@ -372,28 +405,55 @@ function createHub(env) {
     room.capWindow = null;
   }
 
-  /** While an iPhone streams: keep the delay as small as every phone can manage. */
+  /** Keeps a phone's reports of what it needs, for NEED_MEMORY_MS. */
+  function noteNeed(c, need, t) {
+    c.info.need = need;
+    c.info.needAt = t;
+    const reports = (c.info.needs ||= []);
+    reports.push({ at: t, v: need });
+    while (reports.length && t - reports[0].at > NEED_MEMORY_MS) reports.shift();
+  }
+
+  /**
+   * What a phone needs over the last NEED_MEMORY_MS, forgiving one short
+   * hiccup, or null if it hasn't reported lately. While the party has only
+   * just gone live, what it needs right now.
+   */
+  function steadyNeed(c, t, settling) {
+    const reports = c.info.needs || [];
+    const last = reports[reports.length - 1];
+    if (!last || t - last.at > 4000) return null;
+    if (settling) return last.v;
+    const values = reports.map((r) => r.v).sort((a, b) => b - a);
+    const span = Math.max(1000, last.at - reports[0].at);
+    const skip = Math.round((NEED_FORGIVE_MS * reports.length) / span);
+    // Too few reports to tell a hiccup from a habit yet: the middle one.
+    if (values.length <= skip) return values[values.length >> 1];
+    return values[skip];
+  }
+
+  /** While an iPhone streams: one steady delay that every phone can keep up with. */
   function tuneFastDelay(room) {
     if (!(room.live.on && isFast(room.live.by))) return;
     const t = now();
-    // The host plays the Spotify speaker too, so it counts; an iPhone's broadcast it doesn't.
-    const players = room.live.by === 'spotify' ? everyone(room) : [...room.clients];
-    const needs = players
-      .filter((c) => c.info.need != null && t - c.info.needAt < 4000)
-      .map((c) => c.info.need);
+    // The host plays the receiver's sound too, so it counts; an iPhone's broadcast it doesn't.
+    const players = room.live.by === 'receiver' ? everyone(room) : [...room.clients];
+    const settling = t - room.fastSince < FAST_SETTLE_MS;
+    const needs = players.map((c) => steadyNeed(c, t, settling)).filter((v) => v != null);
     if (!needs.length) return;
     const target = clamp(Math.round(Math.max(...needs) + FAST_HEADROOM_MS), FAST_MIN_MS, 3000);
     const d = room.fastDelay;
     let next = d;
-    if (t - room.fastSince < FAST_SETTLE_MS) {
-      next = target; // just went live: go straight to what the phones need
+    if (settling) {
+      next = target; // the music has only just started: go straight there
     } else if (target > d) {
-      next = target + 15; // a phone was cutting out: give it room right away
-    } else if (d - target > 20 && t - room.fastChangedAt > 3000) {
-      // Creep closer, slowly: Wi-Fi delays come in bursts, and a delay that
-      // dives after a calm spell cuts out at the next burst. Small steps also
-      // glide in on every phone without a skip.
-      next = d - 10;
+      // A phone keeps cutting out: give it room now, with a little to spare
+      // so it doesn't happen again at the next small rise.
+      next = target + 20;
+      room.fastRoseAt = t;
+    } else if (d - target > 40 && t - (room.fastRoseAt || 0) > FAST_CALM_MS && t - room.fastChangedAt > 4000) {
+      // Come down only after a long calm, in small steps that glide in.
+      next = d - FAST_STEP_DOWN_MS;
     }
     if (next === d) return;
     room.fastDelay = next;
@@ -427,7 +487,11 @@ function createHub(env) {
       if (rooms.get(room.code) !== room) return;
       const plan = autoSyncPlan(room);
       if (!plan) return;
-      for (const c of plan.waiting) autoSeen(room, c).tries++;
+      for (const c of plan.waiting) {
+        const seen = autoSeen(room, c);
+        seen.tries++;
+        seen.lastTry = now();
+      }
       startCal(room, plan.ear);
     }, AUTO_SYNC_WAIT_MS);
     if (room.autoTimer && room.autoTimer.unref) room.autoTimer.unref();
@@ -436,21 +500,24 @@ function createHub(env) {
   /** What the automatic runs have done for this device so far in this party. */
   function autoSeen(room, c) {
     const seen = (room.autoSeen ??= new Map());
-    if (!seen.has(c.info.id)) seen.set(c.info.id, { tries: 0, synced: false });
+    if (!seen.has(c.info.id)) seen.set(c.info.id, { tries: 0, synced: false, lastTry: 0 });
     return seen.get(c.info.id);
   }
 
   /** The listening device and the phones still to line up, or null when there is nothing to do. */
   function autoSyncPlan(room) {
     if (room.cal || !room.live.on) return null;
-    if (room.calLast && now() - room.calLast.at < AUTO_SYNC_GAP_MS) return null;
+    const t = now();
+    if (room.calLast && t - room.calLast.at < AUTO_SYNC_GAP_MS) return null;
     const speakers = calSpeakers(room);
     const ear = speakers.find((c) => c.info.autoEar);
     if (!ear) return null;
     const waiting = speakers.filter((c) => {
       if (c === ear || c.info.synced) return false;
       const seen = autoSeen(room, c);
-      return !seen.synced && seen.tries < AUTO_SYNC_TRIES;
+      // A phone that wasn't heard waits a while before its next try, so the
+      // music isn't interrupted again straight away.
+      return !seen.synced && seen.tries < AUTO_SYNC_TRIES && (!seen.tries || t - seen.lastTry > AUTO_SYNC_RETRY_MS);
     });
     return waiting.length ? { ear, waiting } : null;
   }
@@ -464,9 +531,9 @@ function createHub(env) {
     room.cal = {
       id: env.randomHex(4),
       ear,
-      round: 0,
+      round: 0, // 0: the quick round; 1: the wide round, for phones the quick one missed
       order: [],
-      found: new Map(), // socket -> { first, second }: what each round measured (ms), or null
+      found: new Map(), // socket -> { heard, moved }: was it heard, and how far it was moved (ms)
       ref: null,
       timer: null,
     };
@@ -477,34 +544,41 @@ function createHub(env) {
     const cal = room.cal;
     if (!cal) return;
     const { ear } = cal;
-    const spec = CAL_ROUNDS[cal.round];
+    const spec = cal.round === 0 ? CAL_ROUNDS.quick : CAL_ROUNDS.wide;
     const speakers = calSpeakers(room);
-    // The second round only re-checks the phones the first one heard.
-    const others = speakers
-      .filter((c) => c !== ear && (cal.round === 0 || cal.found.get(c)?.first != null))
-      .slice(0, CAL_MAX_PHONES);
-    if (!others.length) return endCal(room, { error: cal.round === 0 ? 'alone' : 'unheard' });
     // If the ear plays too, it goes first and last: its own speaker is the
     // reference the other phones are lined up with.
     const earPlays = speakers.includes(ear);
+    // The wide round is only for the phones the quick one didn't hear. (With
+    // a silent ear the phones are lined up on the middle one, so then every
+    // phone takes part again, to keep that middle the same.)
+    const others = speakers
+      .filter((c) => c !== ear && (cal.round === 0 || !earPlays || (cal.found.has(c) && !cal.found.get(c).heard)))
+      .slice(0, CAL_MAX_PHONES);
+    if (!others.length) return endCal(room, { error: cal.round === 0 ? 'alone' : 'unheard' });
     const order = earPlays ? [ear, ...others, ear] : others;
     const earliest = Math.max(0, ...order.map((c) => Number(c.info.nudge) || 0));
     const at = now() + clamp(earliest + CAL_LEAD_SPARE_MS, CAL_LEAD_MIN_MS, 2500);
     const end = at + order.length * spec.slotMs + spec.tailMs;
+    // Every phone keeps playing music until just before the first probe.
+    const quietAt = at - spec.refBeforeMs - CAL_QUIET_BEFORE_MS;
     const turnAt = (k) => at + k * spec.slotMs;
+    const rounds = cal.round === 0 ? 1 : 2;
     cal.order = order;
     for (const c of everyone(room)) {
       const turns = [];
       order.forEach((o, k) => {
         if (o === c) turns.push({ at: turnAt(k), variant: k % 2 });
       });
-      const msg = { type: 'cal', op: 'run', id: cal.id, round: cal.round, rounds: CAL_ROUNDS.length, at, end, turns };
+      const msg = { type: 'cal', op: 'run', id: cal.id, round: cal.round, rounds, at, end, quietAt, turns };
       if (c === ear) {
         msg.listen = {
           order: order.map((o, k) => ({ sid: o.info.sid, at: turnAt(k), variant: k % 2 })),
           ref: earPlays ? ear.info.sid : null,
           beforeMs: spec.beforeMs,
           afterMs: spec.afterMs,
+          refBeforeMs: spec.refBeforeMs,
+          refAfterMs: spec.refAfterMs,
         };
       }
       send(c, msg);
@@ -518,7 +592,6 @@ function createHub(env) {
     const cal = room.cal;
     if (!cal || ws !== cal.ear || m.id !== cal.id || m.round !== cal.round) return;
     const bySid = new Map(cal.order.map((c) => [c.info.sid, c]));
-    const key = cal.round === 0 ? 'first' : 'second';
     (cal.log ||= []).push({
       round: cal.round,
       ref: m.ref,
@@ -526,34 +599,36 @@ function createHub(env) {
       order: cal.order.map((c) => c.info.name),
       rows: (Array.isArray(m.rows) ? m.rows.slice(0, 80) : []).map((r) => ({ ...r, name: bySid.get(String(r && r.sid))?.info.name })),
     });
-    let heard = 0;
+    if (typeof m.drift === 'number' && Math.abs(m.drift) > CAL_SLIP_MS && (cal.slips || 0) < CAL_SLIP_RETRIES) {
+      cal.slips = (cal.slips || 0) + 1;
+      clearTimeout(cal.timer);
+      cal.timer = setTimeout(() => runCalRound(room), 200);
+      return;
+    }
     for (const row of Array.isArray(m.rows) ? m.rows.slice(0, 80) : []) {
       const c = row && bySid.get(String(row.sid));
       if (!c) continue;
-      const entry = cal.found.get(c) || { first: null, second: null };
+      const entry = cal.found.get(c) || { heard: false, moved: 0 };
       cal.found.set(c, entry);
       if (typeof row.delta !== 'number' || !Number.isFinite(row.delta)) continue;
       const delta = clamp(row.delta, -1500, 1500);
-      entry[key] = delta;
-      if (c !== cal.ear) heard++;
+      entry.heard = true;
+      entry.moved += delta;
       if (delta !== 0) send(c, { type: 'cal', op: 'apply', id: cal.id, delta });
     }
     cal.ref = m.ref === 'middle' ? 'middle' : 'listener';
-    if (cal.round === 0 && !heard) return endCal(room, { error: 'unheard' });
-    // Everyone was already within a hair (a repeat run, say): round 1 was the check.
-    const allClose = [...cal.found].every(([c, e]) => c === cal.ear || e.first == null || Math.abs(e.first) < CAL_CLOSE_MS);
-    if (cal.round === 0 && allClose) {
-      for (const entry of cal.found.values()) if (entry.first != null) entry.second = 0;
-      return endCal(room, {});
-    }
-    if (cal.round + 1 < CAL_ROUNDS.length) {
-      cal.round++;
+    // Every phone heard: done in one quick round. Otherwise the wide round
+    // looks again for the ones that weren't.
+    const missed = [...cal.found].some(([c, e]) => c !== cal.ear && !e.heard);
+    if (cal.round === 0 && missed) {
+      cal.round = 1;
       clearTimeout(cal.timer);
-      // A moment for every phone to move to its new timing before the check.
-      cal.timer = setTimeout(() => runCalRound(room), 300);
+      // A moment for every phone to move to its new timing first.
+      cal.timer = setTimeout(() => runCalRound(room), 200);
       return;
     }
-    endCal(room, {});
+    const heard = [...cal.found].some(([c, e]) => c !== cal.ear && e.heard);
+    endCal(room, heard ? {} : { error: 'unheard' });
   }
 
   function endCal(room, { error = null }) {
@@ -564,8 +639,7 @@ function createHub(env) {
     const rows = [];
     if (!error) {
       for (const [c, entry] of cal.found) {
-        // In sync: heard in both rounds, and the check found it where it should be.
-        const ok = entry.first != null && entry.second != null;
+        const ok = entry.heard;
         if (ok) {
           c.info.synced = true;
           autoSeen(room, c).synced = true;
@@ -575,8 +649,7 @@ function createHub(env) {
           name: c.info.name,
           host: c === room.host,
           ear: c === cal.ear,
-          moved: entry.first == null ? null : entry.first + (entry.second || 0),
-          left: entry.second,
+          moved: ok ? entry.moved : null,
           ok,
         });
       }
@@ -698,14 +771,14 @@ function createHub(env) {
         // a laptop sharing a tab streams itself.
         setLive(room, !!m.on, m.by === 'source' && room.source ? 'source' : 'host', t);
         break;
-      case 'spotify':
+      case 'receiver':
         if (!m.on) {
-          if (room.live.by === 'spotify') setLive(room, false, null, t);
-          else stopSpotify(room);
-        } else if (!startSpotify(room)) {
-          send(room.host, env.spotify
-            ? { type: 'error', code: 'spotify-busy', message: 'Too many Spotify speakers on right now. Try again later.' }
-            : { type: 'error', code: 'no-spotify', message: 'This server can’t be a Spotify speaker.' });
+          if (room.live.by === 'receiver') setLive(room, false, null, t);
+          else stopReceiver(room);
+        } else if (!startReceiver(room)) {
+          send(room.host, env.receiver
+            ? { type: 'error', code: 'receiver-busy', message: 'Too many parties use this right now. Try again later.' }
+            : { type: 'error', code: 'no-receiver', message: 'This server can’t do that.' });
           return;
         }
         break;
@@ -808,8 +881,7 @@ function createHub(env) {
         if (ws === room.host) broadcastState(room);
       }
       if (typeof m.need === 'number' && Number.isFinite(m.need)) {
-        ws.info.need = clamp(m.need, -1000, 5000);
-        ws.info.needAt = now();
+        noteNeed(ws, clamp(m.need, -1000, 5000), now());
         tuneFastDelay(room);
       }
       queueMembers(room);
@@ -875,9 +947,9 @@ function createHub(env) {
     }
   }
 
-  /** Spotify speakers are separate programs: stop them with the server. */
+  /** Receivers are separate programs: stop them with the server. */
   function shutdown() {
-    for (const room of rooms.values()) stopSpotify(room);
+    for (const room of rooms.values()) stopReceiver(room);
   }
 
   // ------------------------------------------------------------- Songs
@@ -941,6 +1013,7 @@ function createHub(env) {
         autoTries: room.autoSeen?.get(c.info.id)?.tries ?? 0,
         synced: c.info.synced,
         need: c.info.need == null ? null : Math.round(c.info.need),
+        steadyNeed: steadyNeed(c, t, false) == null ? null : Math.round(steadyNeed(c, t, false)),
         needAgeMs: c.info.needAt ? Math.round(t - c.info.needAt) : null,
         play: c.info.play,
       })),

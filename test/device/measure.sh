@@ -79,7 +79,7 @@ echo
 echo "Now, on the phones:"
 echo "  1. Host iPhone: Start a party. Second phone: scan the code, Join, volume up, next to the host."
 echo "  2. Host iPhone: Stream > Start streaming > Start Broadcast. Allow the microphone."
-echo "  3. Play a song in Spotify and leave both phones next to this Mac for about 5 minutes."
+echo "  3. Play a song in any music app and leave both phones next to this Mac for about 5 minutes."
 echo
 echo "Measuring. Follow along with:  tail -f \"$LOG\""
 : > "$LOG"

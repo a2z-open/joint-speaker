@@ -4,6 +4,7 @@ import {
   LiveReceiver,
   FilePlayer,
   Loudness,
+  sameDelay,
   packLive,
   unlockAudio,
   setSessionType,
@@ -49,7 +50,7 @@ function randomId() {
 
 function defaultName() {
   const ua = navigator.userAgent;
-  const kind = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android'
+  const kind = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad'
     : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'PC' : 'Phone';
   return `${kind} ${Math.floor(10 + Math.random() * 90)}`;
 }
@@ -71,13 +72,13 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-// Only Chromium browsers (Chrome, Edge, Brave, Arc…) on a computer can share a
-// tab *with its sound*. Safari and Firefox share the picture but no audio.
+// Only some computer browsers can share a tab *with its sound*; the others
+// share the picture but no audio. These patterns pick out the ones that can.
 const isMobile = /Android|iPhone|iPad/.test(navigator.userAgent);
-const isChromium = /Chrome\/|Chromium\/|Edg\//.test(navigator.userAgent);
-const canShareTab = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !isMobile && isChromium;
+const sharesTabSound = /Chrome\/|Chromium\/|Edg\//.test(navigator.userAgent);
+const canShareTab = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !isMobile && sharesTabSound;
 // Inside the Joint Speaker iPhone app, the page can ask the app to stream the
-// phone's own sound (Spotify, YouTube, anything) with an iOS screen broadcast.
+// phone's own sound (from any app) with an iOS screen broadcast.
 const nativeBridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.jointSpeaker;
 const inIosApp = !!(window.JointSpeakerNative && nativeBridge);
 const canStream = canShareTab || inIosApp;
@@ -181,7 +182,7 @@ const S = {
 
   sid: null, // this connection's name during Auto-sync
   ear: null, // the microphone, while this device listens
-  sync: { phase: 'idle', round: 0, rounds: 2, result: null, centerMs: 0 },
+  sync: { phase: 'idle', round: 0, rounds: 2, result: null },
 };
 local.set('js.clientId', S.clientId);
 window.__jointSpeaker = S; // handy for debugging from the console
@@ -287,25 +288,32 @@ function drawGlyphs(t, energy) {
 // --------------------------------------------------------------------- Audio
 
 /** Call synchronously inside a click/tap handler. */
+const round1 = (x) => Math.round(x * 10) / 10;
+
 function setupAudio(role = S.role) {
   if (S.ctx) {
     if (!hostQuiet()) S.ctx.resume?.();
     return;
   }
-  // Hosting from the iPhone app: mix with Spotify instead of interrupting it.
+  // Hosting from the iPhone app: mix with the music app instead of interrupting it.
   const ctx = unlockAudio({ mix: inIosApp && role === 'host' });
+  ctx.addEventListener?.('statechange', () => (S.ctxChanges = (S.ctxChanges || 0) + 1));
   const out = ctx.createGain();
   const loudness = new Loudness(ctx);
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 1024;
   analyser.smoothingTimeConstant = 0.5;
   // Music passes through calGain, which Auto-sync closes while the phones
-  // play their probes; the probes themselves go straight to the speaker.
+  // play their probes. The probes skip it, but go through the same delay as
+  // the Loud mode chain, so Auto-sync measures exactly what the music does.
   const calGain = ctx.createGain();
   out.connect(loudness.input);
   loudness.output.connect(analyser);
   analyser.connect(calGain);
   calGain.connect(ctx.destination);
+  const probeOut = sameDelay(ctx);
+  probeOut.output.connect(ctx.destination);
+  S.probeOut = probeOut;
   S.ctx = ctx;
   S.out = out;
   S.loudness = loudness;
@@ -356,7 +364,7 @@ function connect() {
   };
   ws.onmessage = (e) => {
     if (typeof e.data !== 'string') {
-      if (S.live && S.state && S.state.live.on && (S.role === 'listener' || spotifyLive())) S.live.handle(e.data);
+      if (S.live && S.state && S.state.live.on && (S.role === 'listener' || receiverLive())) S.live.handle(e.data);
       return;
     }
     let m;
@@ -412,7 +420,7 @@ function sendStatus() {
     plays: playsHere(),
     canHear: canHearHere(),
     // While an iPhone streams, the party's delay is set from these answers.
-    need: S.live && S.state && S.state.live.on && (S.role === 'listener' || spotifyLive()) ? S.live.need : null,
+    need: S.live && S.state && S.state.live.on && (S.role === 'listener' || receiverLive()) ? S.live.need : null,
     // How playback is going here, for the server's timing report.
     play: S.scheduler
       ? {
@@ -422,6 +430,16 @@ function sendStatus() {
           resyncs: S.scheduler.stats.resyncs,
           outMs: Math.round(((S.ctx.outputLatency || 0) + (S.ctx.baseLatency || 0)) * 1000),
           gain: S.out ? S.out.gain.value : null,
+          // Where this phone's timing could slide without anyone noticing:
+          // how far its audio-clock link and its server-clock estimate have
+          // moved since it started (ms), and where the link comes from.
+          mapMs: S.scheduler.map != null && S.scheduler.mapFirst != null ? round1((S.scheduler.map - S.scheduler.mapFirst) * 1000) : null,
+          mapFrom: S.scheduler.mapSource || null,
+          mapJumps: S.scheduler.mapJumps || 0,
+          tsGapMs: S.scheduler.tsGapMs != null ? round1(S.scheduler.tsGapMs) : null,
+          clockMs: S.clock.offset != null && S.clock.offsetFirst != null ? round1(S.clock.offset - S.clock.offsetFirst) : null,
+          errMs: round1(S.scheduler.stats.err || 0),
+          ctxChanges: S.ctxChanges || 0,
         }
       : null,
   });
@@ -493,12 +511,12 @@ function samePlayback(a, b) {
   return a && b && a.playing === b.playing && a.startAt === b.startAt && a.offset === b.offset && a.pauseAt === b.pauseAt;
 }
 
-/** The party is a Spotify speaker: every phone plays it, the host's too. */
-function spotifyLive(st = S.state) {
-  return !!(st && st.live.on && st.live.by === 'spotify');
+/** A music app plays into the party's receiver: every phone plays it, the host's too. */
+function receiverLive(st = S.state) {
+  return !!(st && st.live.on && st.live.by === 'receiver');
 }
 
-/** The iPhone app's own page stays silent while its phone streams Spotify. */
+/** The iPhone app's own page stays silent while its phone streams its music. */
 function hostQuiet() {
   const st = S.state;
   return inIosApp && S.role === 'host' && !!(st && st.live.on && st.live.by === 'source');
@@ -509,8 +527,8 @@ function wantedSessionType(st = S.state) {
   if (S.ear) return 'play-and-record'; // the microphone is listening
   if (!(inIosApp && S.role === 'host')) return 'playback';
   // A song plays here too, even in silent mode, in step with every phone.
-  // Otherwise play politely alongside other apps so Spotify keeps going.
-  return st && ((st.track && !st.live.on) || spotifyLive(st)) ? 'playback' : 'ambient';
+  // Otherwise play politely alongside other apps so the music app keeps going.
+  return st && ((st.track && !st.live.on) || receiverLive(st)) ? 'playback' : 'ambient';
 }
 
 /** Tells the iPhone app whether this iPhone should play the party's sound too. */
@@ -568,17 +586,17 @@ function applyState(st) {
   if (liveOn && !wasLive) {
     S.file.stop();
     S.scheduler.stopAll();
-    S.live.reset();
+    S.live.clear();
   } else if (!liveOn && wasLive) {
     S.scheduler.stopAll();
-    S.live.reset();
+    S.live.clear();
   } else if (liveOn && prev && (st.delayPlan
     ? prev.delayPlan && st.delayPlan.jumpAt !== prev.delayPlan.jumpAt
     : Math.abs(prev.delay - st.delay) > 40)) {
-    // The delay jumped: start again at the new timing. Smaller changes follow
-    // the shared plan, playing a touch faster or slower, together with every phone.
-    S.scheduler.stopAll();
-    S.live.reset();
+    // The delay jumped: move to the new timing at once, with a short
+    // crossfade. Smaller changes follow the shared plan, playing a touch
+    // faster or slower, together with every phone.
+    S.live.retime();
   }
 
   const track = st.track;
@@ -722,23 +740,23 @@ function renderHost() {
   const playingFile = st.track && st.playback.playing && !st.live.on;
 
   // Stream
-  const sp = st.spotify || {};
-  const spotifyOn = spotifyLive(st);
-  const sharing = spotifyOn || (inIosApp ? st.live.on && st.live.by === 'source' : !!S.capture);
+  const rc = st.receiver || {};
+  const receiverOn = receiverLive(st);
+  const sharing = receiverOn || (inIosApp ? st.live.on && st.live.by === 'source' : !!S.capture);
   $('#live-idle').hidden = sharing;
   $('#live-on').hidden = !sharing;
-  // The Spotify speaker, when this server has one, is the better way: every
+  // The receiver, when this server has one, is the better way: every
   // phone, this one too, plays the same copy at the same moment.
-  $('#spotify-start').hidden = !sp.available;
-  $('#live-start').classList.toggle('pill-white', !sp.available);
-  $('#live-start').classList.toggle('pill-dark', !!sp.available);
+  $('#receiver-start').hidden = !rc.available;
+  $('#live-start').classList.toggle('pill-white', !rc.available);
+  $('#live-start').classList.toggle('pill-dark', !!rc.available);
   $('#live-start').hidden = !canStream;
-  $('#stream-actions').hidden = !canStream && !sp.available;
-  const hint = sp.available ? 'Spotify speaker: every phone, this one too, plays in sync. Needs Spotify Premium.' : streamHint;
+  $('#stream-actions').hidden = !canStream && !rc.available;
+  const hint = rc.available ? 'Music app speaker: every phone, this one too, plays in sync.' : streamHint;
   if ($('#stream-hint').textContent !== hint) $('#stream-hint').textContent = hint;
-  $('#stream-hint').hidden = !canStream && !sp.available;
-  $('#live-unsupported').hidden = canStream || !!sp.available;
-  $('#live-tip').hidden = !inIosApp || spotifyOn;
+  $('#stream-hint').hidden = !canStream && !rc.available;
+  $('#live-unsupported').hidden = canStream || !!rc.available;
+  $('#live-tip').hidden = !inIosApp || receiverOn;
   // Experimental: this iPhone as a speaker while it streams.
   const streamingHere = inIosApp && st.live.on && st.live.by === 'source';
   $('#host-speak-row').hidden = !(canHostSpeak && streamingHere);
@@ -747,11 +765,11 @@ function renderHost() {
   speakNote.hidden = !(canHostSpeak && streamingHere);
   const speakText = {
     starting: 'Starting…',
-    on: 'This iPhone now plays along with the others. Spotify’s own, too-early sound is turned right down; the volume buttons set how loud the party is here. Your normal volume comes back when you stop.',
+    on: 'This iPhone now plays along with the others. The music app’s own, too-early sound is turned right down; the volume buttons set how loud the party is here. Your normal volume comes back when you stop.',
     'mic-denied': 'iOS only allows this with the microphone switched on: Settings → Joint Speaker → Microphone. Nothing is recorded.',
     failed: `Couldn’t start on this iPhone. ${S.hostSpeakDetail}`.trim(),
   }[S.hostSpeak || S.hostSpeakStatus !== 'on' ? S.hostSpeakStatus : 'off']
-    || 'Off: this iPhone plays Spotify directly, ahead of the others. Turn its volume down, or switch this on.';
+    || 'Off: this iPhone plays the music directly, ahead of the others. Turn its volume down, or switch this on.';
   if (speakNote.textContent !== speakText) speakNote.textContent = speakText;
 
   // Song file
@@ -782,7 +800,7 @@ function renderHost() {
 
   // Settings
   // An iPhone's stream sets its own delay, as small as the network allows.
-  $('#delay-field').hidden = inIosApp || spotifyLive(st) || (S.tab !== 'live' && !st.live.on);
+  $('#delay-field').hidden = inIosApp || receiverLive(st) || (S.tab !== 'live' && !st.live.on);
   if (document.activeElement !== $('#delay')) {
     $('#delay').value = st.delay;
     $('#delay-val').textContent = fmtDelay(st.delay);
@@ -925,10 +943,10 @@ function frame(ts) {
     const silent = performance.now() - (S.srcHeardAt || 0) > 3500;
     if (silent === liveSilent.hidden) liveSilent.hidden = !silent;
     const silentText = S.srcVol != null && S.srcVol <= 0.02
-      ? 'No sound yet. Press play in Spotify, or turn the volume up one step.'
-      : 'Press play in Spotify';
+      ? 'No sound yet. Press play in your music app, or turn the volume up one step.'
+      : 'Press play in your music app';
     if (silent && liveSilent.textContent !== silentText) liveSilent.textContent = silentText;
-    // Spotify plays here first; the other phones follow as closely as the
+    // The music app plays here first; the other phones follow as closely as the
     // network allows. Say how close, honestly.
     const gap = S.state.delay;
     const tip = S.hostSpeak && S.hostSpeakStatus === 'on'
@@ -946,18 +964,19 @@ function frame(ts) {
     }
   }
 
-  if (S.role === 'host' && spotifyLive() && S.analyser) {
+  if (S.role === 'host' && receiverLive() && S.analyser) {
     S.analyser.getByteFrequencyData(freqData);
-    const playing = !!(S.state.spotify && S.state.spotify.playing);
+    const rc = S.state.receiver || {};
+    const playing = !!rc.playing;
     if (liveSilent.hidden !== playing) liveSilent.hidden = playing;
-    const pick = `In Spotify, tap the speaker icon and pick “${S.state.spotify.name}”`;
+    const pick = `In your music app, tap the speaker icon and pick “${rc.name}”`;
     if (!playing && liveSilent.textContent !== pick) liveSilent.textContent = pick;
     drawSpectrum();
   }
 
   if (S.role === 'host' && S.capture && S.capture.analyser) {
     S.capture.analyser.getByteFrequencyData(freqData);
-    // Nudge the host if the shared tab stays silent (Spotify not playing yet).
+    // Nudge the host if the shared tab stays silent (the music not playing yet).
     let peak = 0;
     for (let i = 0; i < freqData.length; i++) if (freqData[i] > peak) peak = freqData[i];
     const cap = S.capture;
@@ -965,7 +984,7 @@ function frame(ts) {
     else if (cap.silentSince == null) cap.silentSince = ts;
     const silent = cap.silentSince != null && ts - cap.silentSince > 3500;
     if (silent === liveSilent.hidden) liveSilent.hidden = !silent;
-    const silentText = 'Press play in Spotify';
+    const silentText = 'Press play in your music app';
     if (silent && liveSilent.textContent !== silentText) liveSilent.textContent = silentText;
     drawSpectrum();
   }
@@ -1020,7 +1039,7 @@ function slowUpdate() {
     $('#card-big').textContent = fmtTime(pos);
     $('#np-dur').textContent = `-${fmtTime(dur - pos)}`;
   }
-  // iOS/Android can suspend audio (calls, locking the screen). Offer a tap to resume.
+  // A phone can suspend audio (calls, locking the screen). Offer a tap to resume.
   const suspended = !!(S.role && S.ctx && S.ctx.state !== 'running');
   $('#resume').hidden = !(suspended && S.role === 'listener');
   if (S.role === 'host') {
@@ -1115,14 +1134,21 @@ function closeEar() {
   setSessionType(wantedSessionType());
 }
 
-/** Fades the music out for the probes, or back in. */
-function muteMusic(on) {
+/**
+ * Fades the music out for the probes, or back in. `atMs` (server time): fade
+ * out so the music is quiet by then, and keep playing until shortly before.
+ */
+function muteMusic(on, atMs = null) {
   if (!S.calGain) return;
   const g = S.calGain.gain;
-  const t = S.ctx.currentTime;
-  g.cancelScheduledValues(t);
-  g.setValueAtTime(g.value, t);
-  g.linearRampToValueAtTime(on ? 0 : 1, t + (on ? 0.08 : 0.25));
+  const now = S.ctx.currentTime;
+  const fade = on ? 0.08 : 0.25;
+  let start = now;
+  if (on && atMs != null && S.scheduler) start = Math.max(now, S.scheduler.serverToCtx(atMs) - fade);
+  g.cancelScheduledValues(now);
+  g.setValueAtTime(g.value, now);
+  if (start > now) g.setValueAtTime(g.value, start);
+  g.linearRampToValueAtTime(on ? 0 : 1, start + fade);
 }
 
 function playProbe(atMs, variant) {
@@ -1134,14 +1160,15 @@ function playProbe(atMs, variant) {
     buf.getChannelData(0).set(probe.samples);
     probeBuffers[variant] = buf;
   }
-  S.scheduler.playAt(buf, atMs, ctx.destination);
+  S.scheduler.playAt(buf, atMs, S.probeOut.input);
 }
 
 /** A round begins: go quiet, play this device's probe on its turn, and listen if we're the ear. */
 function onCalRun(m) {
   if (!S.scheduler) return;
   clearTimeout(S.sync.watchdog);
-  muteMusic(true);
+  // The music plays on until just before the first probe can be heard.
+  muteMusic(true, typeof m.quietAt === 'number' ? m.quietAt : null);
   if (playsHere()) for (const turn of m.turns || []) playProbe(turn.at, turn.variant);
   setSync({ phase: 'run', round: m.round, rounds: m.rounds || 2, result: null });
   const untilEnd = S.clock.toLocal(m.end) - performance.now();
@@ -1162,29 +1189,23 @@ async function hearRound(m) {
   const { startFrame, samples } = ear.take();
   const rate = S.ctx.sampleRate;
   const probes = [makeProbe(rate, 1, 0), makeProbe(rate, 1, 1)];
-  // The microphone adds its own delay to everything it hears. The first round
-  // searches wide enough not to care; the second, narrow one is centred on
-  // where the first round found the reference.
-  const centre = m.round === 0 ? 0 : S.sync.centerMs;
+  // The microphone adds its own delay to everything it hears; locateRound
+  // learns it from this device's own probe.
   const turns = m.listen.order.map((turn) => ({
     sid: turn.sid,
     variant: turn.variant,
-    expectAt: S.scheduler.serverToCtx(turn.at + centre) * rate - startFrame,
+    expectAt: S.scheduler.serverToCtx(turn.at) * rate - startFrame,
   }));
   await sleep(0); // let the screen update before the heavy step
-  const slots = locateRound(samples, probes, turns, m.listen.ref, m.listen.beforeMs, m.listen.afterMs).map((hit) => ({
+  const { beforeMs, afterMs, refBeforeMs = beforeMs, refAfterMs = afterMs } = m.listen;
+  const slots = locateRound(samples, probes, turns, m.listen.ref, beforeMs, afterMs, refBeforeMs, refAfterMs).map((hit) => ({
     sid: hit.sid,
-    ms: hit.ms + centre,
+    ms: hit.ms,
     snr: hit.snr,
     heard: hit.heard,
   }));
   if (S.ear !== ear) return;
   const solved = solveRound(slots, m.listen.ref);
-  if (m.round === 0) {
-    const refs = slots.filter((x) => x.heard && (solved.ref === 'middle' || x.sid === m.listen.ref)).map((x) => x.ms);
-    refs.sort((a, b) => a - b);
-    S.sync.centerMs = refs.length ? refs[refs.length >> 1] : 0;
-  }
   S.sync.heard = slots; // handy for debugging from the console
   send({
     type: 'cal',
@@ -1216,7 +1237,7 @@ function setNudge(v) {
 function retime() {
   if (!S.scheduler) return;
   S.scheduler.stopAll();
-  S.live.reset();
+  S.live.retime();
   S.file.retime();
 }
 
@@ -1263,8 +1284,7 @@ function syncSummary(r) {
       good: false,
     };
   }
-  const worst = Math.max(0, ...ok.map((x) => Math.abs(x.left || 0)));
-  return { text: `All ${n} speakers in sync, within ${Math.max(1, Math.ceil(worst))} ms of each other.`, good: true };
+  return { text: n > 1 ? `All ${n} speakers in sync.` : 'In sync.', good: true };
 }
 
 function syncRowText(x, ref) {
@@ -1291,7 +1311,7 @@ function renderSync() {
   btn.hidden = !may && !busy;
   btn.disabled = busy;
   btn.textContent = busy
-    ? sy.phase === 'mic' ? 'Getting ready…' : `Listening… ${sy.round + 1} of ${sy.rounds}`
+    ? sy.phase === 'mic' ? 'Getting ready…' : sy.round > 0 ? 'Listening again, further out…' : 'Listening…'
     : sy.result && !sy.result.error ? 'Auto-sync again' : 'Auto-sync';
 
   const note = $('#sync-note');
@@ -1306,7 +1326,7 @@ function renderSync() {
     rows = sy.result.error ? [] : sy.result.rows;
   } else if (may) {
     const n = Math.max(2, S.state ? S.state.speakers : 2);
-    text = `Put every phone next to this ${inIosApp ? 'iPhone' : 'device'}, volume up. Each plays a short sound; this ${inIosApp ? 'iPhone' : 'device'} listens and lines them all up. About ${Math.round(5 + 1.4 * n)} seconds.`;
+    text = `Put every phone next to this ${inIosApp ? 'iPhone' : 'device'}, volume up. Each plays a short sound; this ${inIosApp ? 'iPhone' : 'device'} listens and lines them all up. About ${Math.max(3, Math.round(2 + 0.5 * n))} seconds.`;
   } else if (canHearHere()) {
     // A phone with a microphone, while the host's device has one too.
     text = 'The host’s device lines up every phone automatically: ask the host to tap Sync.';
@@ -1346,7 +1366,7 @@ function renderSync() {
 
 async function startLive() {
   if (!canShareTab) {
-    toast('Needs Chrome on a computer');
+    toast('Needs a computer browser that can share a tab’s sound');
     return;
   }
   let stream;
@@ -1605,7 +1625,7 @@ function leave() {
     send({ type: 'cal', op: 'cancel' });
     finishCal({ error: 'cancelled' });
   }
-  S.sync = { phase: 'idle', round: 0, rounds: 2, result: null, centerMs: 0 };
+  S.sync = { phase: 'idle', round: 0, rounds: 2, result: null };
   closeSync();
   stopLive({ notify: false });
   if (S.ws) {
@@ -1616,6 +1636,7 @@ function leave() {
   S.ws = null;
   stopPings();
   if (S.scheduler) S.scheduler.stopAll();
+  if (S.live) S.live.clear();
   if (S.file) S.file.clear();
   if (S.role === 'host') {
     session.set('js.host', null);
@@ -1700,7 +1721,7 @@ $('#resume-host-btn').addEventListener('click', () => {
 let sheetReturnFocus = null;
 function openSheet() {
   sheetReturnFocus = document.activeElement;
-  $('#delay-field').hidden = inIosApp || spotifyLive() || (S.tab !== 'live' && !(S.state && S.state.live.on));
+  $('#delay-field').hidden = inIosApp || receiverLive() || (S.tab !== 'live' && !(S.state && S.state.live.on));
   $('#settings').hidden = false;
   $('#settings-close').focus();
 }
@@ -1757,15 +1778,15 @@ $('#live-start').addEventListener('click', () => {
   // this party with the host key and starts sending the phone's sound.
   postNative({ type: 'broadcast', room: S.room, hostKey: S.hostKey, server: location.origin });
 });
-$('#spotify-start').addEventListener('click', () => {
-  // This page plays the Spotify speaker too, so its sound must be unlocked by this tap.
+$('#receiver-start').addEventListener('click', () => {
+  // This page plays the receiver's sound too, so its sound must be unlocked by this tap.
   setupAudio();
   S.ctx.resume?.();
   if (S.capture) stopLive();
-  send({ type: 'spotify', on: true });
+  send({ type: 'receiver', on: true });
 });
 $('#live-stop').addEventListener('click', () => {
-  if (spotifyLive()) send({ type: 'spotify', on: false });
+  if (receiverLive()) send({ type: 'receiver', on: false });
   else if (inIosApp) send({ type: 'live', on: false }); // the server tells the iPhone to stop
   else stopLive();
 });
@@ -1905,7 +1926,7 @@ document.addEventListener('pointerdown', () => {
 
 if (inIosApp) {
   $('#live-start').textContent = 'Start streaming';
-  streamHint = 'Then play music in Spotify. Every other phone plays it right after this one.';
+  streamHint = 'Then play music in any app. Every other phone plays it right after this one.';
 }
 $('#wifi-hint').hidden = !onLan;
 // Streaming from a computer needs Chrome, Edge or Brave (only they can share a

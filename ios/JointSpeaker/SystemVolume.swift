@@ -7,7 +7,7 @@ import UIKit
 /// iOS keeps more than one volume: the ordinary one for music and video, and
 /// a separate one for calls. Which one this changes depends on what kind of
 /// sound the app is making at that moment (see HostSpeaker, which uses the
-/// difference to quieten Spotify without quietening the party).
+/// difference to quieten the music app without quietening the party).
 ///
 /// iOS has no direct call for setting the volume. The system's own volume
 /// slider (MPVolumeView) can be moved from code, which is what this does.

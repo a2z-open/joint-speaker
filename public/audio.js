@@ -73,6 +73,7 @@ export class Clock {
     this.rtt = sorted[0].rtt;
     if (this.offset === null || Math.abs(est - this.offset) > 100) this.offset = est;
     else this.offset += (est - this.offset) * 0.3;
+    if (this.offsetFirst == null) this.offsetFirst = this.offset;
   }
 }
 
@@ -98,15 +99,24 @@ export class Scheduler {
     const lat = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
     const fallback = ctx.currentTime - performance.now() / 1000 - lat;
     let sample = fallback;
+    this.mapSource = 'fallback';
     if (typeof ctx.getOutputTimestamp === 'function') {
       const ts = ctx.getOutputTimestamp();
       if (ts && ts.contextTime > 0 && ts.performanceTime > 0) {
         const s = ts.contextTime - ts.performanceTime / 1000;
-        if (Math.abs(s - fallback) < 0.25) sample = s;
+        // For the timing report: how far the browser's own two answers disagree.
+        this.tsGapMs = (s - fallback) * 1000;
+        if (Math.abs(s - fallback) < 0.25) {
+          sample = s;
+          this.mapSource = 'timestamp';
+        }
       }
     }
-    if (this.map === null || Math.abs(sample - this.map) > 0.08) this.map = sample;
-    else this.map += (sample - this.map) * 0.05;
+    if (this.map === null || Math.abs(sample - this.map) > 0.08) {
+      if (this.map !== null) this.mapJumps = (this.mapJumps || 0) + 1;
+      this.map = sample;
+    } else this.map += (sample - this.map) * 0.05;
+    if (this.mapFirst == null) this.mapFirst = this.map;
   }
 
   /** AudioContext time at which a sample must be scheduled to be heard at serverMs. */
@@ -217,29 +227,104 @@ export class Scheduler {
 
 // ------------------------------------------------------------- Loud mode
 //
-// A phone speaker can't get louder than its own maximum, so this doesn't
-// raise the ceiling — it fills more of the room that's already there:
-//   1. Cut the deep bass a small speaker can't reproduce anyway (it just
-//      buzzes the case and eats headroom the rest of the mix could use).
-//   2. Lift the midrange a touch, where small speakers are clearest.
-//   3. Compressor: brings quiet passages up so the song sits closer to
-//      the loud parts instead of swinging between the two.
-//   4. A soft clipper as a safety net, so the extra gain above can never
-//      turn into a harsh digital crackle.
-// Dry and processed signals cross-fade over ~150ms when toggled, so
-// switching Loud mode on or off mid-song never pops or clicks.
+// Makes a phone sound like a small speaker, as loud as it can go without
+// distorting. The same steps run on the host iPhone (Loudener in
+// ios/JointSpeaker/SpeakerBuffer.swift), so every phone sounds alike:
+//   1. Tone: cut the deep bass a phone speaker can't play (it only rattles the
+//      case and eats headroom), take a little boxiness out around 350 Hz, and
+//      lift the presence (2.8 kHz) and air (8 kHz) where small speakers and
+//      ears are clearest.
+//   2. Bass you can hear: the overtones of each bass note (2, 3 and 4 times
+//      its pitch) are made and added. A phone can play those, and the ear
+//      hears the missing note from them.
+//   3. Density: a slow compressor brings the soft parts of a song up towards
+//      the loud parts.
+//   4. Volume: the music is turned up into a limiter that holds peaks just
+//      under full scale, and a soft clipper rounds off anything it missed.
+// Near-silence comes up at most about 14 dB, so hiss between songs stays low.
+//
+// The two compressors each look about 6 ms ahead, and the clipper's
+// oversampling adds about 4 ms more. The plain path is given exactly the same
+// delay (the same kinds of node, set to change nothing), so switching Loud mode
+// never moves the music in time, and Auto-sync's probes go through the same
+// delay too, so what Auto-sync measures is what the music does.
+// Plain and processed sound cross-fade over 150 ms when Loud mode is switched,
+// so it never pops or clicks.
 
 const dbToGain = (db) => 10 ** (db / 20);
 
-/** A gentle tanh-style soft-clip curve: rounds off peaks instead of chopping them. */
-function softClipCurve(amount = 1.6, steps = 1024) {
+const LOUD_CUT_HZ = 130; // below this a phone speaker mostly rattles
+const LOUD_BASS_DRIVE = 3; // into the overtone maker
+const LOUD_BASS_MIX = 0.5; // how much of the made overtones is added
+const LOUD_DENSITY_DB = -12; // where the slow compressor starts evening things out
+const LOUD_DRIVE_DB = 10.8; // how much the music is turned up into the limiter
+const LOUD_LIMIT_DB = -3; // where the limiter starts holding peaks down
+
+// Web Audio takes a low-pass or high-pass filter's Q in dB. These two make a
+// steep (4th-order Butterworth) cut together.
+const BUTTER_Q_DB = [20 * Math.log10(0.541), 20 * Math.log10(1.307)];
+
+/** Linear up to 0.8, then rounds off towards 0.97. Covers input -2..2 (after a 0.5 gain). */
+function softClipCurve(steps = 2048) {
   const curve = new Float32Array(steps);
-  const norm = Math.tanh(amount);
   for (let i = 0; i < steps; i++) {
-    const x = (i / (steps - 1)) * 2 - 1;
-    curve[i] = Math.tanh(amount * x) / norm;
+    const x = ((i / (steps - 1)) * 2 - 1) * 2;
+    const m = Math.abs(x);
+    curve[i] = Math.sign(x) * (m <= 0.8 ? m : 0.8 + 0.17 * Math.tanh((m - 0.8) / 0.17));
   }
   return curve;
+}
+
+/**
+ * The overtones of a bass note: an odd part (rounded clipping) and an even
+ * part (folding). Same formula as the host's Loudener.overtones. The curve
+ * covers x = -4..4 (its input is x / 4), and silence stays silence.
+ */
+function overtoneCurve(steps = 4096) {
+  const curve = new Float32Array(steps);
+  for (let i = 0; i < steps; i++) {
+    const x = ((i / (steps - 1)) * 2 - 1) * 4;
+    curve[i] = 0.7 * Math.tanh(2 * x) + 0.6 * Math.abs(x);
+  }
+  curve[(steps - 1) / 2] = 0; // odd length: the middle point is exactly x = 0
+  return curve;
+}
+
+function filter(ctx, type, frequency, Q, gain = 0) {
+  const f = ctx.createBiquadFilter();
+  f.type = type;
+  f.frequency.value = frequency;
+  f.Q.value = Q;
+  f.gain.value = gain;
+  return f;
+}
+
+function chain(...nodes) {
+  for (let i = 1; i < nodes.length; i++) nodes[i - 1].connect(nodes[i]);
+  return { input: nodes[0], output: nodes[nodes.length - 1] };
+}
+
+/** A compressor that never compresses: only its look-ahead delay is used. */
+function plainCompressor(ctx) {
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = 0;
+  comp.knee.value = 0;
+  comp.ratio.value = 1;
+  return comp;
+}
+
+/**
+ * The Loud mode chain's delay, without changing the sound: two compressors
+ * that never compress and a clipper that never clips.
+ * Returns { input, output }.
+ */
+export function sameDelay(ctx) {
+  const half = ctx.createGain();
+  half.gain.value = 0.5;
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = new Float32Array([-2, 2]); // twice the 0.5 back: unchanged
+  shaper.oversample = '4x';
+  return chain(plainCompressor(ctx), plainCompressor(ctx), half, shaper);
 }
 
 export class Loudness {
@@ -249,62 +334,85 @@ export class Loudness {
     this.output = ctx.createGain();
     this.enabled = false;
 
-    // Dry path: plain passthrough, used whenever Loud mode is off.
+    // Plain path: unchanged sound, delayed exactly like the processed path.
+    const same = sameDelay(ctx);
     this.dry = ctx.createGain();
     this.dry.gain.value = 1;
-    this.input.connect(this.dry);
+    this.input.connect(same.input);
+    same.output.connect(this.dry);
     this.dry.connect(this.output);
 
-    // Processed path.
     this.wet = ctx.createGain();
     this.wet.gain.value = 0;
 
-    // Two cascaded highpass stages (~24 dB/octave together) so the cut is
-    // real and survives the make-up gain below, instead of being gained
-    // right back up. Measured: about -9 dB on a sustained 80 Hz tone.
-    const highpass1 = ctx.createBiquadFilter();
-    highpass1.type = 'highpass';
-    highpass1.frequency.value = 180; // below this, a phone speaker mostly just rattles
-    highpass1.Q.value = 0.8;
-    const highpass2 = ctx.createBiquadFilter();
-    highpass2.type = 'highpass';
-    highpass2.frequency.value = 180;
-    highpass2.Q.value = 0.8;
+    // 1. Tone.
+    const tone = chain(
+      filter(ctx, 'highpass', LOUD_CUT_HZ, BUTTER_Q_DB[0]),
+      filter(ctx, 'highpass', LOUD_CUT_HZ, BUTTER_Q_DB[1]),
+      filter(ctx, 'peaking', 350, 1, -2), // less boxy
+      filter(ctx, 'peaking', 2800, 0.9, 3), // presence
+      filter(ctx, 'highshelf', 8000, 0, 2), // air
+    );
 
-    const presence = ctx.createBiquadFilter();
-    presence.type = 'peaking';
-    presence.frequency.value = 2800; // where small speakers (and ears) are most sensitive
-    presence.Q.value = 0.9;
-    presence.gain.value = 3;
+    // 2. Bass overtones, from the low notes of both channels together.
+    const mono = ctx.createGain();
+    mono.channelCount = 1;
+    mono.channelCountMode = 'explicit';
+    mono.channelInterpretation = 'speakers'; // stereo in: (left + right) / 2
+    const bassIn = ctx.createGain();
+    bassIn.gain.value = LOUD_BASS_DRIVE / 4; // the curve's input is x / 4
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = overtoneCurve();
+    shaper.oversample = 'none'; // no added delay; the overtones of a low note are far below where aliasing starts
+    const bassMix = ctx.createGain();
+    bassMix.gain.value = LOUD_BASS_MIX;
+    const bass = chain(
+      mono,
+      filter(ctx, 'lowpass', LOUD_CUT_HZ, BUTTER_Q_DB[0]),
+      filter(ctx, 'lowpass', LOUD_CUT_HZ, BUTTER_Q_DB[1]),
+      bassIn,
+      shaper,
+      // The overtones only: the note itself, which this speaker can't play, is cut steeply.
+      filter(ctx, 'highpass', 120, BUTTER_Q_DB[0]),
+      filter(ctx, 'highpass', 120, BUTTER_Q_DB[1]),
+      filter(ctx, 'lowpass', 700, 0),
+      bassMix,
+    );
 
-    const preGain = ctx.createGain();
-    preGain.gain.value = dbToGain(3); // gives the compressor something to squeeze
+    // 3. Density.
+    const density = ctx.createDynamicsCompressor();
+    density.threshold.value = LOUD_DENSITY_DB;
+    density.knee.value = 10;
+    density.ratio.value = 2;
+    density.attack.value = 0.01;
+    density.release.value = 0.25;
 
-    const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -22;
-    compressor.knee.value = 10;
-    compressor.ratio.value = 4;
-    compressor.attack.value = 0.004;
-    compressor.release.value = 0.2;
+    // 4. Volume.
+    const drive = ctx.createGain();
+    drive.gain.value = dbToGain(LOUD_DRIVE_DB);
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = LOUD_LIMIT_DB;
+    limiter.knee.value = 2;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.001;
+    limiter.release.value = 0.08;
+    const half = ctx.createGain();
+    half.gain.value = 0.5;
+    const clipper = ctx.createWaveShaper();
+    clipper.curve = softClipCurve();
+    clipper.oversample = '4x';
+    // The clipper's oversampling filter can overshoot its ceiling a little.
+    const trim = ctx.createGain();
+    trim.gain.value = 0.95;
 
-    const makeup = ctx.createGain();
-    makeup.gain.value = dbToGain(2);
-
-    const limiter = ctx.createWaveShaper();
-    limiter.curve = softClipCurve();
-    limiter.oversample = '4x';
-
-    this.input.connect(highpass1);
-    highpass1.connect(highpass2);
-    highpass2.connect(presence);
-    presence.connect(preGain);
-    preGain.connect(compressor);
-    compressor.connect(makeup);
-    makeup.connect(limiter);
-    limiter.connect(this.wet);
+    this.input.connect(tone.input);
+    this.input.connect(bass.input);
+    tone.output.connect(density);
+    bass.output.connect(density);
+    chain(density, drive, limiter, half, clipper, trim, this.wet);
     this.wet.connect(this.output);
 
-    this.compressor = compressor; // exposed for a "how hard is it working" meter, if ever wanted
+    this.compressor = limiter; // exposed for a "how hard is it working" meter, if ever wanted
   }
 
   setEnabled(on) {
@@ -339,18 +447,114 @@ export function packLive({ seq, t, sampleRate, channels, pcm }) {
   return buf;
 }
 
+// The stream arrives in small packets. Playing each packet as its own sound,
+// a touch faster or slower and starting between two samples, leaves a tiny
+// step where two packets meet: a faint crackle. So the receiver keeps the
+// last few seconds of sound in one long buffer and reads it at one smooth,
+// continuous position, making its own blocks that join exactly, sample to
+// sample, at normal speed. It fades at a gap in the sound instead of cutting,
+// and when this phone's timing changes it crossfades to the new place at
+// once, instead of stopping and waiting a second for new sound.
+
+const LIVE_RING = 1 << 18; // input frames kept: about 5.5 seconds
+const LIVE_MASK = LIVE_RING - 1;
+// Output frames per scheduled piece. No longer than one packet (512 frames
+// at 44.1 kHz), so a block never waits for more than the packet that ends it
+// and `need` (worked out per packet) stays exact.
+const LIVE_BLOCK = 512;
+const LIVE_FADE_S = 0.005; // fade at a gap, crossfade at a jump
+const LIVE_GLIDE_S = 0.04; // off by more than this: jump instead of gliding
+const LIVE_BACK_S = 0.015; // a jump back further than this waits instead of repeating sound
+const LIVE_HOLE_MS = 1500; // a gap in the stream shorter than this keeps the same timeline
+
+/** 4-point cubic interpolation between y1 and y2 at fraction f. */
+function cubic(y0, y1, y2, y3, f) {
+  const c1 = 0.5 * (y2 - y0);
+  const c2 = y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3;
+  const c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+  return ((c3 * f + c2) * f + c1) * f + y1;
+}
+
 export class LiveReceiver {
   constructor(scheduler) {
     this.scheduler = scheduler;
+    this.ctx = scheduler.ctx;
     this.delay = 1000;
     this.plan = null; // the party's shared delay plan
-    this.lastSeq = null;
     this.level = 0;
     this.needs = []; // { at, ms }: per-second worst case of how much delay packets needed
+
+    // The sound received so far, by input frame number (index & LIVE_MASK).
+    this.data = [new Float32Array(LIVE_RING), new Float32Array(LIVE_RING)];
+    this.ok = new Uint8Array(LIVE_RING); // 0 where the stream had a gap
+    this.rate = 0;
+    this.lastSeq = null;
+    this.writeEnd = null; // frame number after the newest frame
+    this.floor = 0; // frames before this belong to an earlier stream
+    this.anchorT = 0; // server ms (capture time) of frame anchorI
+    this.anchorI = 0;
+
+    // Playing it.
+    this.env = this.ctx.createGain(); // fades out if the sound runs out
+    this.env.connect(scheduler.dest);
+    this.blocks = []; // queued: { start, end (output frames), src, before (reader state at start) }
+    this.reader = null; // { p: input frame, env, hold, from, xleft, errEma }
+    this.nextFrame = null; // output frame where the next block starts
+    this.armed = null; // ctx time where the "ran out" fade-out starts
+    this.jumpPending = false;
   }
 
+  /** Fades out what is queued. Playing starts again with the next packet, at the current timing. */
   reset() {
-    this.lastSeq = null;
+    const t = this.ctx.currentTime;
+    const g = this.env.gain;
+    if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(t);
+    else {
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(g.value, t);
+    }
+    g.linearRampToValueAtTime(0, t + LIVE_FADE_S);
+    for (const b of this.blocks) {
+      try {
+        b.src.stop(t + LIVE_FADE_S);
+      } catch {}
+    }
+    this.blocks = [];
+    this.reader = null;
+    this.nextFrame = null;
+    this.armed = null;
+    this.jumpPending = false;
+  }
+
+  /** Stops and forgets the stream (it ended). */
+  clear() {
+    this.reset();
+    this.writeEnd = null;
+  }
+
+  /**
+   * This phone's timing or the party's delay jumped: from the next moment on,
+   * play from where it now belongs, crossfading there instead of stopping.
+   */
+  retime() {
+    this.jumpPending = true;
+    if (this.reader) {
+      const sr = this.ctx.sampleRate;
+      const earliest = Math.ceil((this.ctx.currentTime + SCHEDULE_MARGIN) * sr);
+      const k = this.blocks.findIndex((b) => b.start >= earliest);
+      if (k >= 0) {
+        this.disarm();
+        for (const b of this.blocks.slice(k)) {
+          try {
+            b.src.stop(0);
+          } catch {}
+        }
+        this.reader = this.blocks[k].before;
+        this.nextFrame = this.blocks[k].start;
+        this.blocks.length = k;
+      }
+    }
+    this.pump();
   }
 
   /**
@@ -384,22 +588,210 @@ export class LiveReceiver {
     const seq = dv.getUint32(8, true);
     const frames = dv.getUint32(12, true);
     const t = dv.getFloat64(16, true);
+    if (!ch || !sr || !frames || frames > LIVE_RING / 8 || packet.byteLength < LIVE_HEADER_BYTES + frames * ch * 2) return;
     const pcm = new Int16Array(packet, LIVE_HEADER_BYTES, frames * ch);
-
-    if (this.lastSeq !== null && seq !== ((this.lastSeq + 1) >>> 0)) this.scheduler.nextTime = null;
-    this.lastSeq = seq;
     this.noteNeed(t);
+    this.write(pcm, ch, sr, frames, t, seq);
+    this.pump();
+  }
 
-    const ctx = this.scheduler.ctx;
-    const buf = ctx.createBuffer(ch, frames, sr);
-    for (let c = 0; c < ch; c++) {
-      const out = buf.getChannelData(c);
-      for (let i = 0, j = c; i < frames; i++, j += ch) out[i] = pcm[j] / 32768;
+  /** Stores a packet's sound at its place in the stream. */
+  write(pcm, ch, sr, frames, t, seq) {
+    const next = this.lastSeq !== null && seq === ((this.lastSeq + 1) >>> 0);
+    this.lastSeq = seq;
+    let at;
+    if (this.writeEnd === null || sr !== this.rate) at = this.newStream(sr);
+    else {
+      // ms between where the last packet ended and where this one starts
+      const late = t - (this.anchorT + ((this.writeEnd - this.anchorI) * 1000) / sr);
+      // The very next packet joins on (its time may have been steered a
+      // little). After a missing packet, only an exact fit joins on;
+      // otherwise the missing sound becomes a gap, faded in and out.
+      if (Math.abs(late) < (next ? LIVE_GLIDE_S * 1000 : 2)) at = this.writeEnd;
+      else if (late > 0 && late < LIVE_HOLE_MS) {
+        // Some sound never came: leave a gap of the right length.
+        at = this.writeEnd + Math.round((late * sr) / 1000);
+        for (let i = this.writeEnd; i < at; i++) this.ok[i & LIVE_MASK] = 0;
+      } else at = this.newStream(sr);
     }
-    // When is this heard? The delay itself depends on when, so ask twice.
-    const first = planAt(this.plan, t + this.delay, this.delay);
-    const at = planAt(this.plan, t + first.v, this.delay);
-    this.scheduler.push(buf, t + at.v, at.slope);
+    const [l, r] = this.data;
+    const right = ch > 1 ? 1 : 0;
+    for (let k = 0, j = 0; k < frames; k++, j += ch) {
+      const s = (at + k) & LIVE_MASK;
+      l[s] = pcm[j] / 32768;
+      r[s] = pcm[j + right] / 32768;
+      this.ok[s] = 1;
+    }
+    this.anchorT = t;
+    this.anchorI = at;
+    this.writeEnd = at + frames;
+  }
+
+  newStream(sr) {
+    this.rate = sr;
+    const at = this.writeEnd === null ? 0 : this.writeEnd + LIVE_RING;
+    this.floor = at;
+    return at;
+  }
+
+  valid(i) {
+    return i >= this.floor && i < this.writeEnd && i > this.writeEnd - LIVE_RING && this.ok[i & LIVE_MASK] === 1;
+  }
+
+  /** Both channels at input position x, or null where there is no sound. */
+  sampleAt(x, out) {
+    const i = Math.floor(x);
+    if (!this.valid(i) || !this.valid(i + 1)) return false;
+    const f = x - i;
+    const a = this.valid(i - 1);
+    const b = this.valid(i + 2);
+    for (let c = 0; c < 2; c++) {
+      const d = this.data[c];
+      const y1 = d[i & LIVE_MASK];
+      const y2 = d[(i + 1) & LIVE_MASK];
+      out[c] = cubic(a ? d[(i - 1) & LIVE_MASK] : y1, y1, y2, b ? d[(i + 2) & LIVE_MASK] : y2, f);
+    }
+    return true;
+  }
+
+  /**
+   * Where in the stream (input frame, with a fraction) output frame `frame`
+   * should play, and how fast the party's delay is changing there.
+   */
+  ideal(frame) {
+    const s = this.scheduler;
+    if (s.map === null) s.updateMap();
+    // The inverse of Scheduler.serverToCtx: the server time this frame is heard.
+    const heard = (frame / this.ctx.sampleRate - s.map) * 1000 + s.nudgeMs + (s.clock.offset ?? 0);
+    const d = planAt(this.plan, heard, this.delay);
+    return { p: this.anchorI + ((heard - d.v - this.anchorT) * this.rate) / 1000, slope: d.slope };
+  }
+
+  /** Starts playing at output frame `frame` with a fade-in: from input `p`, or from where it belongs. */
+  startAt(frame, p = null) {
+    this.armed = null; // a fade-out already set up for the old end still runs
+    this.nextFrame = frame;
+    this.jumpPending = false; // a fresh start is already where it belongs
+    this.reader = { p: p ?? this.ideal(frame).p, env: 0, hold: [0, 0], from: 0, xleft: 0, xenv: 0, errEma: 0 };
+    this.env.gain.setValueAtTime(1, frame / this.ctx.sampleRate);
+  }
+
+  /** Queues as much sound as has arrived. */
+  pump() {
+    const ctx = this.ctx;
+    if (this.writeEnd === null || ctx.state !== 'running' || !this.scheduler.clock.synced) return;
+    const sr = ctx.sampleRate;
+    const now = ctx.currentTime;
+    while (this.blocks.length && this.blocks[0].end / sr < now) this.blocks.shift();
+    const earliest = Math.ceil((now + SCHEDULE_MARGIN) * sr);
+    if (this.nextFrame === null || this.nextFrame < earliest) {
+      // Ran out (or just starting): carry on from where this phone should be now.
+      if (this.nextFrame !== null) this.scheduler.stats.drops++;
+      this.startAt(earliest);
+    }
+    let made = false;
+    for (let n = 0; n < 400 && this.makeBlock(); n++) made = true;
+    // If no more sound comes in time, fade out instead of stopping dead.
+    if (made) this.arm();
+  }
+
+  arm() {
+    const end = this.nextFrame / this.ctx.sampleRate;
+    const start = end - LIVE_FADE_S;
+    if (start <= this.ctx.currentTime) return;
+    const g = this.env.gain;
+    g.setValueAtTime(1, start);
+    g.linearRampToValueAtTime(0, end);
+    this.armed = start;
+  }
+
+  disarm() {
+    if (this.armed !== null && this.armed > this.ctx.currentTime) this.env.gain.cancelScheduledValues(this.armed);
+    this.armed = null;
+  }
+
+  /** Makes and queues the next block. False when the sound for it hasn't arrived yet. */
+  makeBlock() {
+    const st = this.reader;
+    const sr = this.ctx.sampleRate;
+    const F = this.nextFrame;
+    const want = this.ideal(F);
+    const late = (want.p - st.p) / this.rate; // seconds; > 0: playing behind where it should be
+    const fadeN = Math.max(1, Math.round(LIVE_FADE_S * sr));
+    const jump = this.jumpPending || Math.abs(late) > LIVE_GLIDE_S;
+    const back = jump && late < -LIVE_BACK_S; // going back would repeat sound already heard
+    const len = back ? fadeN : LIVE_BLOCK;
+    const errEma = jump ? 0 : st.errEma + (late - st.errEma) * 0.2;
+    // Follow the shared delay plan exactly, and correct roughly half of any
+    // other error per second, never more than ±0.3% speed.
+    const step = (this.rate / sr) * (1 - want.slope) * (1 + clamp(errEma * 0.5, -0.003, 0.003));
+    const from = jump && !back ? want.p : st.p;
+    if (Math.max(from, st.p) + len * step * 1.01 + 3 > this.writeEnd) return false;
+
+    const before = { ...st, hold: [...st.hold] };
+    if (jump) {
+      this.jumpPending = false;
+      this.scheduler.stats.resyncs++;
+      if (!back) {
+        st.from = st.p;
+        st.xleft = fadeN;
+        st.xenv = st.env;
+        st.p = want.p;
+      }
+    }
+    st.errEma = errEma;
+    this.scheduler.stats.err = errEma * 1000;
+
+    const buf = this.ctx.createBuffer(2, len, sr);
+    const L = buf.getChannelData(0);
+    const R = buf.getChannelData(1);
+    const v = [0, 0];
+    const old = [0, 0];
+    const envStep = 1 / fadeN;
+    for (let k = 0; k < len; k++) {
+      if (this.sampleAt(st.p, v)) {
+        st.env = Math.min(1, st.env + envStep);
+        st.hold[0] = v[0];
+        st.hold[1] = v[1];
+      } else {
+        // A gap: fade out from the last sample instead of cutting to silence.
+        st.env = Math.max(0, st.env - envStep);
+        v[0] = st.hold[0];
+        v[1] = st.hold[1];
+      }
+      let a = v[0] * st.env;
+      let b = v[1] * st.env;
+      if (st.xleft > 0) {
+        const w = st.xleft / (fadeN + 1);
+        if (!this.sampleAt(st.from, old)) old[0] = old[1] = 0;
+        a = old[0] * st.xenv * w + a * (1 - w);
+        b = old[1] * st.xenv * w + b * (1 - w);
+        st.from += step;
+        st.xleft--;
+      }
+      if (back) {
+        const w = 1 - (k + 1) / len;
+        a *= w;
+        b *= w;
+      }
+      L[k] = a;
+      R[k] = b;
+      st.p += step;
+    }
+
+    if (this.armed !== null) this.disarm();
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(this.env);
+    src.start(F / sr);
+    this.blocks.push({ start: F, end: F + len, src, before });
+    this.scheduler.stats.played++;
+    this.nextFrame = F + len;
+    if (back) {
+      // Faded out; the same sound carries on once its moment comes.
+      this.startAt(F + len + Math.round(-late * sr), st.p);
+    }
+    return true;
   }
 }
 
@@ -529,7 +921,7 @@ function silentWavUrl() {
 
 /**
  * iPhone sound rules for this page: 'playback' plays even in silent mode and
- * pauses other apps; 'ambient' plays quietly alongside them (Spotify);
+ * pauses other apps; 'ambient' plays quietly alongside them (the music app);
  * 'play-and-record' also lets the microphone listen (Auto-sync).
  */
 export function setSessionType(type) {
@@ -542,7 +934,7 @@ export function setSessionType(type) {
  * Must be called synchronously inside a tap/click handler.
  * Creates the AudioContext and makes iPhones play even with the silent switch on.
  * With `mix`, it instead plays politely alongside other apps — used when this
- * iPhone is streaming Spotify, so the page never interrupts the music.
+ * iPhone is streaming another app's music, so the page never interrupts it.
  */
 export function unlockAudio({ mix = false } = {}) {
   setSessionType(mix ? 'ambient' : 'playback');

@@ -222,12 +222,12 @@ test('a whole round in a noisy, echoing room recovers every phone', () => {
   const phones = [
     { sid: 'ear', lateMs: 4 },
     { sid: 'iphone', lateMs: 26.5 },
-    { sid: 'android', lateMs: 113.2 },
+    { sid: 'old-phone', lateMs: 113.2 },
     { sid: 'bluetooth', lateMs: 268 },
     { sid: 'eager', lateMs: -62.7 },
     { sid: 'soundbar', lateMs: 740 },
   ];
-  const order = ['ear', 'iphone', 'android', 'bluetooth', 'eager', 'soundbar', 'ear'];
+  const order = ['ear', 'iphone', 'old-phone', 'bluetooth', 'eager', 'soundbar', 'ear'];
   const total = ms(500 + order.length * slotMs + 1600);
   const rec = noise(Math.ceil(total), 0.05, rand);
   const starts = order.map((_, k) => ms(500 + k * slotMs));
