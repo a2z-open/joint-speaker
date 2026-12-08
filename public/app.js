@@ -1534,6 +1534,7 @@ const servedHere = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostnam
 
 async function setupInvite() {
   let base = location.origin;
+  let others = []; // this computer's other addresses, if it has several
   if (servedHere) {
     let reachable = false;
     try {
@@ -1541,6 +1542,7 @@ async function setupInvite() {
       if (info.lan && info.lan.length) {
         base = info.lan[0];
         reachable = true;
+        others = (info.lanDetail || []).slice(1);
       }
     } catch {}
     // The party runs on this device; with no network, nobody else can reach it.
@@ -1553,6 +1555,11 @@ async function setupInvite() {
   $('#bigqr-link').textContent = S.unreachable
     ? `No network yet. ${inIosApp ? 'Join Wi-Fi, or turn on Personal Hotspot and let friends join it.' : 'Connect this computer to Wi-Fi.'} Then open Invite again.`
     : `or go to ${base.replace(/^https?:\/\//, '')} and enter`;
+  // With several networks (Wi-Fi plus a VPN, say), the QR code uses the best
+  // guess; list the rest so a phone that can't connect can try another.
+  const othersEl = $('#bigqr-others');
+  othersEl.hidden = S.unreachable || !others.length;
+  othersEl.textContent = `Other addresses: ${others.map((o) => `${o.url.replace(/^https?:\/\//, '')} (${o.name})`).join(', ')}`;
   $('#bigqr-code').textContent = S.room;
   $('#copy-link-text').textContent = canShare() ? 'Share link' : 'Copy link';
 }
@@ -1901,6 +1908,9 @@ if (inIosApp) {
   streamHint = 'Then play music in Spotify. Every other phone plays it right after this one.';
 }
 $('#wifi-hint').hidden = !onLan;
+// Streaming from a computer needs Chrome, Edge or Brave (only they can share a
+// tab's sound); remind anyone hosting from another computer browser.
+$('#chrome-hint').hidden = isChromium || isMobile || inIosApp;
 renderHome();
 
 // Opened by "Start Joint Speaker" on the Mac: go straight into a new party.

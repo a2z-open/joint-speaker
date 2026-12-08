@@ -209,6 +209,8 @@ button, input { font: inherit; color: inherit; }
   color: var(--white-45);
 }
 
+.panel-foot-sub { margin-top: -6px; padding-top: 0; border-top: 0; }
+
 /* Pills */
 .pill {
   appearance: none;

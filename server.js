@@ -77,14 +77,32 @@ function clientIp(req) {
 
 // --------------------------------------------------------------------- HTTP
 
-function lanUrls() {
-  const urls = [];
-  for (const addrs of Object.values(os.networkInterfaces())) {
+// Network interfaces that only exist inside this computer or tunnel somewhere
+// else: VPNs, Docker, virtual machines, AirDrop. A phone on the Wi-Fi can't
+// reach these addresses.
+const VIRTUAL_IFACE = /^(utun|ppp|ipsec|tun|tap|wg|zt|tailscale|docker|br-|veth|virbr|vnic|vmnet|vboxnet|vethernet|awdl|llw|anpi|bridge)/i;
+const PRIVATE_ADDR = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
+
+/** 0 = a real network a phone can be on, 1 = unsure, 2 = a VPN, Docker, a VM. */
+function rankInterface(name, address) {
+  if (VIRTUAL_IFACE.test(name)) return 2;
+  return PRIVATE_ADDR.test(address) ? 0 : 1;
+}
+
+/**
+ * This computer's addresses, best first. A computer often has several at once
+ * (Wi-Fi, a VPN, Docker...), and the invite uses the first, so the Wi-Fi or
+ * Ethernet one has to come before the rest.
+ */
+function lanAddresses() {
+  const found = [];
+  for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
     for (const a of addrs || []) {
-      if (a.family === 'IPv4' && !a.internal) urls.push(`http://${a.address}:${PORT}`);
+      if (a.family !== 'IPv4' || a.internal || a.address.startsWith('169.254.')) continue;
+      found.push({ name, url: `http://${a.address}:${PORT}`, rank: rankInterface(name, a.address) });
     }
   }
-  return urls;
+  return found.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
 }
 
 function json(res, status, body) {
@@ -126,7 +144,7 @@ async function handleUpload(req, res, url) {
 async function serveStatic(res, pathname) {
   const rel = pathname === '/' ? '/index.html' : pathname;
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
-  if (!file.startsWith(PUBLIC_DIR)) {
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) {
     res.writeHead(403);
     return res.end();
   }
@@ -148,7 +166,16 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   try {
     if (req.method === 'POST' && p === '/api/upload') return await handleUpload(req, res, url);
-    if (p === '/api/info') return json(res, 200, { lan: lanUrls(), port: PORT });
+    if (p === '/api/info') {
+      const found = lanAddresses();
+      // `lan` is every address, best first (the iPhone app answers with just
+      // this); `lanDetail` adds each one's network name.
+      return json(res, 200, {
+        lan: found.map((f) => f.url),
+        lanDetail: found.map(({ url, name }) => ({ url, name })),
+        port: PORT,
+      });
+    }
     if (p === '/healthz') return json(res, 200, { ok: true, rooms: hub.rooms.size });
     // What every party is doing, for finding sync problems. Off unless asked for.
     if (p === '/debug' && process.env.DEBUG_PAGE) return json(res, 200, { hub: hub.debug() });
@@ -216,7 +243,7 @@ wss.on('error', () => {}); // listen errors are reported once, above
 server.listen(PORT, '0.0.0.0', () => {
   console.log('\n  Joint Speaker is running.\n');
   console.log(`  On this computer:   http://localhost:${PORT}`);
-  for (const u of lanUrls()) console.log(`  On phones (Wi-Fi):  ${u}`);
+  lanAddresses().forEach((f, i) => console.log(`  On phones (Wi-Fi):  ${f.url}  (${f.name}${i ? '' : ', used for the QR code'})`));
   console.log('\n  Phones must be on the same Wi-Fi as this computer.\n');
   if (LIBRESPOT) console.log('  Spotify speaker: on (librespot found)\n');
 });
