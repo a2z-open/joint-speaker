@@ -8,6 +8,7 @@ One device hosts the party: an iPhone with the Joint Speaker app (nothing else n
 
 **Double-click `Start Joint Speaker.command`.** It starts everything, opens a new party in a browser that can share a tab's sound (if one is installed), and keeps your Mac awake. Keep the Terminal window it opens running during the party; close it to stop.
 
+- Host from **Chrome, Edge or Brave**: only they can share a tab's sound. In Safari or Firefox you can still play song files, and friends can join from any browser.
 - If macOS asks whether to allow `node` to accept incoming connections, click **Allow**.
 - To bring the invite up big, click **Invite** (or the QR code) and turn your laptop towards everyone.
 - Friends scan the QR code with their phone camera and tap **Join**. Phones must be on the **same Wi-Fi** as your Mac.
