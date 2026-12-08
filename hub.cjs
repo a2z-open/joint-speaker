@@ -72,6 +72,10 @@ function createHub(env) {
   const FAST_HEADROOM_MS = 100;
   const FAST_MIN_MS = 200;
   const FAST_SETTLE_MS = 6000; // just went live: go straight to what the phones need
+  // The iPhone's music counts as paused after this long without sound, so
+  // every phone can say so instead of just going quiet.
+  const QUIET_AFTER_MS = 4000;
+  const QUIET_LEVEL = 0.01;
   const NEED_MEMORY_MS = 90_000; // how long a phone's bad moments count
   // One hiccup (a stall at the source, a burst on the Wi-Fi) is forgiven:
   // raising the delay afterwards can't save that sound, and the rise would
@@ -152,6 +156,9 @@ function createHub(env) {
       fastChangedAt: 0,
       loud: true, // Loud mode (on unless the host turns it off): every phone runs a loudness boost
       live: { on: false, by: null }, // by: 'host' (tab share) or 'source' (iPhone)
+      stoppedAt: 0, // when the iPhone's stream ended without the host asking (0: it didn't)
+      quiet: false, // the iPhone is streaming, but its music app has gone silent
+      heardAt: 0, // when the iPhone's stream last had sound in it
       track: null, // { id, name, type, data }
       playback: { playing: false, startAt: 0, offset: 0, pauseAt: 0 },
       cal: null, // an Auto-sync run in progress
@@ -175,6 +182,8 @@ function createHub(env) {
       delayPlan: planDelay(room),
       loud: room.loud,
       live: room.live,
+      stoppedAt: room.stoppedAt,
+      quiet: room.live.on && room.quiet,
       source: !!room.source,
       receiver: {
         available: !!env.receiver,
@@ -244,7 +253,7 @@ function createHub(env) {
     if (room.host === ws) room.host = null;
     if (room.source === ws) {
       room.source = null;
-      if (room.live.by === 'source') room.live = { on: false, by: null };
+      if (room.live.on && room.live.by === 'source') sourceEnded(room);
     }
     room.clients.delete(ws);
     if (room.cal && room.cal.ear === ws) endCal(room, { error: 'left' });
@@ -357,6 +366,29 @@ function createHub(env) {
     rooms.delete(code);
   }
 
+  /**
+   * The iPhone's broadcast ended on its own (iOS stopped it, the app closed,
+   * or it was stopped from Control Center), not because the host turned
+   * streaming off. Phones say so instead of just going quiet.
+   */
+  function sourceEnded(room) {
+    room.live = { on: false, by: null };
+    room.quiet = false;
+    room.stoppedAt = now();
+  }
+
+  /**
+   * Notes how loud the iPhone's stream is. Returns true when that flips the
+   * party between playing and paused (its music app went silent, or came back).
+   */
+  function noteLevel(room, v, t = now()) {
+    if (v > QUIET_LEVEL) room.heardAt = t;
+    const quiet = t - room.heardAt >= QUIET_AFTER_MS;
+    if (quiet === room.quiet) return false;
+    room.quiet = quiet;
+    return true;
+  }
+
   /** Turn live streaming on or off. Turning it off tells the iPhone to end its broadcast. */
   function setLive(room, on, by, t = now()) {
     const wasSource = room.live.on && room.live.by === 'source';
@@ -373,6 +405,9 @@ function createHub(env) {
     }
     if (wasBy === 'receiver' && !(on && by === 'receiver')) stopReceiver(room);
     room.live = on ? { on: true, by } : { on: false, by: null };
+    room.quiet = false;
+    room.heardAt = t;
+    if (on || wasBy) room.stoppedAt = 0; // started again, or the host stopped it
     if (on && room.playback.playing) {
       room.playback = { playing: false, startAt: 0, offset: currentPos(room, t), pauseAt: t };
     }
@@ -754,6 +789,7 @@ function createHub(env) {
       room: room.code,
       hostKey: ws.info.role === 'host' ? room.hostKey : undefined,
       you: ws.info.sid,
+      build: env.build || undefined, // which copy of the web app this server hands out
       state: publicState(room),
     });
     broadcastState(room);
@@ -785,6 +821,7 @@ function createHub(env) {
       case 'play': {
         if (!room.track) return;
         setLive(room, false, null, t);
+        room.stoppedAt = 0; // the host moved on to a song
         const offset = typeof m.offset === 'number' ? m.offset : currentPos(room, t);
         room.playback = { playing: true, startAt: t + PLAY_LEAD_MS, offset: Math.max(0, offset), pauseAt: 0 };
         break;
@@ -856,12 +893,14 @@ function createHub(env) {
       if (m.type === 'live') {
         // The iPhone started (or stopped) sending sound.
         if (m.on) setLive(room, true, 'source');
-        else if (room.live.by === 'source') room.live = { on: false, by: null };
+        else if (room.live.on && room.live.by === 'source') sourceEnded(room);
         broadcastState(room);
       } else if (m.type === 'level') {
         // How loud the iPhone's sound is, for the host's meter.
         const vol = typeof m.vol === 'number' ? clamp(m.vol, 0, 1) : null;
-        send(room.host, { type: 'level', v: clamp(Number(m.v) || 0, 0, 1), vol });
+        const v = clamp(Number(m.v) || 0, 0, 1);
+        send(room.host, { type: 'level', v, vol });
+        if (room.live.on && room.live.by === 'source' && noteLevel(room, v)) broadcastState(room);
         if (m.cap && typeof m.cap === 'object') noteCapture(room, m.cap);
       }
       return;

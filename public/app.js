@@ -452,6 +452,14 @@ function onMessage(m) {
       S.clock.addSample(m.t0, m.ts);
       break;
     case 'welcome':
+      // The server now hands out a newer copy of this page (the host updated
+      // the app): load it, and come straight back into the party.
+      if (m.build && S.build && m.build !== S.build) {
+        session.set('js.rejoin', { role: m.role, room: m.room });
+        location.reload();
+        return;
+      }
+      if (m.build) S.build = m.build;
       S.role = m.role;
       S.room = m.room;
       S.sid = m.you || null;
@@ -563,6 +571,10 @@ function applyState(st) {
   S.state = st;
   syncNativeSpeaker();
   if (!prev && S.role === 'host' && st.track && !st.live.on) S.tab = 'file';
+  if (S.role === 'host' && prev && st.stoppedAt && st.stoppedAt !== prev.stoppedAt) {
+    S.tab = 'live';
+    toast('Streaming stopped. Tap Start streaming to go live again.', 7000);
+  }
   if (!S.scheduler) return render();
 
   // Let go of the audio entirely while this iPhone broadcasts, so coming back
@@ -684,6 +696,8 @@ function showScreen(name) {
 
 function setConnected(on) {
   S.connected = on;
+  if (on) S.lostAt = null;
+  else if (S.lostAt == null) S.lostAt = performance.now();
   for (const el of $$('[data-conn]')) {
     el.querySelector('span').textContent = on ? 'Connected' : 'Reconnecting…';
     el.title = on ? 'Connected' : 'Reconnecting…';
@@ -838,7 +852,11 @@ function renderListener() {
   const hasSong = st.track && !st.live.on;
   if (st.live.on) {
     big = 'Live';
-    foot = 'Streaming from host';
+    foot = st.quiet ? 'Host’s music is paused' : 'Streaming from host';
+  } else if (st.stoppedAt && st.hostOnline && !(st.track && st.playback.playing)) {
+    // The big line fits about four characters, like the party code.
+    big = '—';
+    foot = 'Host’s stream stopped';
   } else if (hasSong) {
     foot = st.track.name;
     right = '';
@@ -857,11 +875,19 @@ function renderListener() {
     foot = 'Host left';
     right = '';
   }
+  const unreachable = hostUnreachable();
+  S.shownUnreachable = unreachable;
+  if (unreachable) {
+    big = '—';
+    foot = 'Can’t reach the host';
+    right = '';
+  }
   $('#card-top').textContent = top;
   // While a song is loaded, the elapsed time is written every 250 ms instead.
-  if (!(hasSong && S.file && S.file.buffer && !S.loadingId && st.hostOnline)) $('#card-big').textContent = big;
+  const songClock = hasSong && S.file && S.file.buffer && !S.loadingId && st.hostOnline && !unreachable;
+  if (!songClock) $('#card-big').textContent = big;
   $('#now-title').textContent = foot;
-  if (!(hasSong && S.file && S.file.buffer)) {
+  if (!(hasSong && S.file && S.file.buffer) || unreachable) {
     $('#np-dur').textContent = right;
     $('#np-fill').style.width = st.live.on ? '100%' : '0%';
   }
@@ -895,9 +921,18 @@ for (let i = 0; i < 32; i++) {
   liveBars.push(s);
 }
 
+/**
+ * The connection to the party has been gone for a while: the host's iPhone
+ * (which is also the party's server) closed, or left the Wi-Fi. A short blip
+ * doesn't count.
+ */
+function hostUnreachable() {
+  return !S.connected && S.lostAt != null && performance.now() - S.lostAt > 4000;
+}
+
 function isOnAir() {
   const st = S.state;
-  return !!(st && (st.live.on || (st.playback.playing && S.file && S.file.buffer)));
+  return !hostUnreachable() && !!(st && ((st.live.on && !st.quiet) || (st.playback.playing && S.file && S.file.buffer)));
 }
 
 function frame(ts) {
@@ -1010,6 +1045,7 @@ function drawSpectrum() {
 function slowUpdate() {
   const st = S.state;
   if (S.role === 'listener') setIslandStatus(syncStatus());
+  if (S.role === 'listener' && hostUnreachable() !== !!S.shownUnreachable) renderListener();
   if (S.scheduler) {
     for (const el of $$('.diag')) {
       const st2 = S.scheduler.stats;
@@ -1032,7 +1068,7 @@ function slowUpdate() {
     }
   }
   // Song position (listener): big thin elapsed time on the card
-  if (S.role === 'listener' && st && st.track && !st.live.on && S.file && S.file.buffer && !S.loadingId) {
+  if (S.role === 'listener' && st && st.track && !st.live.on && S.file && S.file.buffer && !S.loadingId && !hostUnreachable()) {
     const dur = S.file.duration;
     const pos = Math.min(S.file.positionAt(S.clock.now()), dur);
     $('#np-fill').style.width = `${dur ? (pos / dur) * 100 : 0}%`;
@@ -1044,7 +1080,11 @@ function slowUpdate() {
   $('#resume').hidden = !(suspended && S.role === 'listener');
   if (S.role === 'host') {
     const tapText = isMobile ? 'Tap anywhere for sound' : 'Click anywhere for sound';
-    setIslandStatus(suspended && S.playLocal && !hostQuiet() ? { cls: 'meh', text: tapText } : null);
+    let status = suspended && S.playLocal && !hostQuiet() ? { cls: 'meh', text: tapText } : null;
+    // The two ways the music stops reaching everyone without the host noticing.
+    if (st && st.live.on && st.quiet) status = { cls: 'meh', text: 'Music paused · press play in your music app' };
+    if (st && !st.live.on && st.stoppedAt) status = { cls: 'bad', text: 'Streaming stopped · tap Start streaming' };
+    setIslandStatus(status);
   }
 }
 
@@ -1716,6 +1756,20 @@ $('#resume-host-btn').addEventListener('click', () => {
   S.name = 'Host';
   startSession('host', saved.room, saved.hostKey);
 });
+
+// Back from a reload for a newer copy of the page: rejoin the same party.
+{
+  const rejoin = session.get('js.rejoin', null);
+  session.set('js.rejoin', null);
+  const saved = session.get('js.host', null);
+  if (rejoin && rejoin.role === 'listener' && /^[A-Z]{4}$/.test(rejoin.room || '')) {
+    S.name = deviceName;
+    startSession('listener', rejoin.room);
+  } else if (rejoin && rejoin.role === 'host' && saved && saved.room === rejoin.room) {
+    S.name = 'Host';
+    startSession('host', saved.room, saved.hostKey);
+  }
+}
 
 // Settings sheet (host)
 let sheetReturnFocus = null;
