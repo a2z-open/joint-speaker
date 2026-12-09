@@ -13,12 +13,13 @@ struct ServerSetupView: View {
   var body: some View {
     GlassCard {
       Text("Joint Speaker")
-        .font(.system(size: 26, weight: .semibold))
+        .font(.custom("InterVariable-Medium", size: 26))
       Text("Server address")
-        .font(.subheadline)
+        .font(.custom("InterVariable", size: 15, relativeTo: .subheadline))
         .foregroundStyle(.white.opacity(0.65))
 
       TextField("192.168.1.20:3000", text: $address)
+        .font(.custom("InterVariable", size: 17, relativeTo: .body))
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .keyboardType(.URL)
@@ -35,7 +36,7 @@ struct ServerSetupView: View {
         .opacity(url == nil ? 0.5 : 1)
 
       Text("The address the server prints when it starts, or your online server")
-        .font(.footnote)
+        .font(.custom("InterVariable", size: 13, relativeTo: .footnote))
         .foregroundStyle(.white.opacity(0.5))
         .multilineTextAlignment(.center)
     }
@@ -60,10 +61,10 @@ struct ConnectingView: View {
         .controlSize(.large)
         .padding(.bottom, 4)
       Text(slow ? "Waking up the party server" : "Connecting")
-        .font(.system(size: 20, weight: .semibold))
+        .font(.custom("InterVariable-Medium", size: 20))
       if slow {
         Text("This can take up to a minute the first time.")
-          .font(.subheadline)
+          .font(.custom("InterVariable", size: 15, relativeTo: .subheadline))
           .foregroundStyle(.white.opacity(0.65))
           .multilineTextAlignment(.center)
       }
@@ -83,9 +84,9 @@ struct OfflineView: View {
   var body: some View {
     GlassCard {
       Text("Can’t reach the party")
-        .font(.system(size: 22, weight: .semibold))
+        .font(.custom("InterVariable-Medium", size: 22))
       Text("Check your internet connection. Trying again…")
-        .font(.subheadline)
+        .font(.custom("InterVariable", size: 15, relativeTo: .subheadline))
         .foregroundStyle(.white.opacity(0.65))
         .multilineTextAlignment(.center)
         .padding(.bottom, 6)
@@ -104,15 +105,15 @@ struct OfflineView: View {
 
 // MARK: - Pieces matching the web app's look
 
-/// The vivid pink-and-blue art behind a dark glass card.
+/// The pink art behind a dark glass card.
 private struct GlassCard<Content: View>: View {
   @ViewBuilder let content: Content
 
   var body: some View {
     ZStack {
       LinearGradient(
-        colors: [Color(red: 1, green: 0.18, blue: 0.53), Color(red: 0.55, green: 0.3, blue: 1),
-                 Color(red: 0.3, green: 0.49, blue: 1)],
+        colors: [Color(red: 1, green: 0.55, blue: 0.75), Color(red: 1, green: 0.18, blue: 0.53),
+                 Color(red: 0.88, green: 0.21, blue: 0.5)],
         startPoint: .topLeading, endPoint: .bottomTrailing
       )
       .ignoresSafeArea()
@@ -139,7 +140,7 @@ private struct PillButton: View {
   var body: some View {
     Button(action: action) {
       Text(title)
-        .font(.system(size: 17, weight: .semibold))
+        .font(.custom("InterVariable-SemiBold", size: 17))
         .frame(maxWidth: .infinity, minHeight: 52)
         .foregroundStyle(style == .white ? .black : .white)
         .background(style == .white ? Color.white : Color.white.opacity(0.12), in: .capsule)

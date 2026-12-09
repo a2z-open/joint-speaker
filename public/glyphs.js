@@ -1,6 +1,6 @@
 // Joint Speaker — neon glyph field.
 //
-// A dense field of tiny monospace characters drawn over the artwork, in neon
+// A dense field of tiny characters drawn over the artwork, in neon
 // pink with violet and cyan accents. A slowly drifting noise "map" decides
 // where glyphs appear: a solid core, a speckled coastline around it, and a few
 // strays scattered elsewhere. Each character re-rolls about once a second.
@@ -15,7 +15,7 @@ const FPS = 12; // glyph noise reads as alive well below 60 fps, and costs far l
 // Bands, strongest first: sparkles inside the core, the core, the speckled
 // coastline, and lone strays. Colours come from the app (they follow the
 // artwork's palette); these are the default colours and the opacity per band.
-const DEFAULT_COLORS = ['#FFFFFF', '#FF4FB8', '#C77DFF', '#5CF2FF'];
+const DEFAULT_COLORS = ['#FFFFFF', '#FFE3F0', '#FFB8D9', '#FFFFFF'];
 const ALPHA = [0.95, 0.95, 0.85, 0.8];
 
 /** Deterministic 0..1 hash of three integers. */
@@ -71,7 +71,7 @@ export class GlyphField {
     this.canvas.height = Math.round(h * dpr);
     const g = this.g;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.font = `500 ${Math.round(this.cell * 0.78)}px ui-monospace, 'SF Mono', Menlo, Consolas, monospace`;
+    g.font = `500 ${Math.round(this.cell * 0.78)}px Inter, -apple-system, sans-serif`; // the app's one font
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     this.dirty = false;

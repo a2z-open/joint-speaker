@@ -12,6 +12,7 @@ import {
 } from './audio.js';
 import { canListen, Ear, makeProbe, locateRound, solveRound } from './calibrate.js';
 import { GlyphField } from './glyphs.js';
+import { showOnboarding, onboarded } from './onboarding.js';
 
 // ------------------------------------------------------------------ Helpers
 
@@ -197,24 +198,18 @@ window.__jointSpeaker = S; // handy for debugging from the console
 // Palettes rotate every 20 s. On phones the clock is the shared server clock,
 // so every screen shows the same colours, moving the same way, at the same time.
 // Vivid "photo" palettes: [blob 1, blob 2, blob 3, base].
+// Pink only: one palette, so the colours never cycle away from it.
 const NAMED_PALETTES = {
-  electric: ['#0A3BFF', '#5BE3FF', '#8A3FFC', '#1238E8'],
-  ember: ['#FF1F5A', '#FFB03D', '#8E1FB8', '#E8174F'],
-  violet: ['#7B2FF7', '#FF5FD2', '#1B4BFF', '#5A2BE0'],
-  bloom: ['#FF2E88', '#6FA0FF', '#FFC2E0', '#E0367F'],
+  pink: ['#FF2E88', '#FF8DC0', '#FFC2E0', '#E0367F'], // the old bloom palette, its blue made pink
 };
-const PALETTES = [NAMED_PALETTES.electric, NAMED_PALETTES.ember, NAMED_PALETTES.violet, NAMED_PALETTES.bloom];
+const PALETTES = [NAMED_PALETTES.pink];
 const PALETTE_SECONDS = 20;
 let paletteIdx = -1;
 
 // Glyph colours for each palette above: [sparkle, core, coastline, strays].
-// Neon pink leads wherever the artwork is blue or violet; where the artwork is
-// itself pink or red, white and cyan lead so the glyphs never vanish into it.
+// White and pale pinks, so they read on the pink artwork.
 const GLYPH_COLORS = [
-  ['#FFFFFF', '#FF4FB8', '#C77DFF', '#5CF2FF'], // electric
-  ['#FFFFFF', '#FFF1F8', '#5CF2FF', '#FFE45C'], // ember
-  ['#FFFFFF', '#FF9BE6', '#5CF2FF', '#FFE45C'], // violet
-  ['#FFFFFF', '#FFFFFF', '#5CF2FF', '#B6FF5C'], // bloom
+  ['#FFFFFF', '#FFE3F0', '#FFB8D9', '#FFFFFF'], // pink
 ].map((set) => set.map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))));
 
 /** Glyph colours at shared time t, cross-fading over the same 3 s as the artwork. */
@@ -840,7 +835,7 @@ function renderMembers() {
   dots.textContent = '';
   for (const m of list) {
     const i = document.createElement('i');
-    i.style.setProperty('--h', 210 + (hashHue(m.name || m.id) % 130));
+    i.style.setProperty('--h', 318 + (hashHue(m.name || m.id) % 32)); // pinks only
     dots.append(i);
   }
   const st = S.state;
@@ -2044,7 +2039,9 @@ document.addEventListener('pointerdown', () => {
 
 if (inIosApp) {
   $('#live-start').textContent = 'Start streaming';
-  streamHint = 'Then play music in any app. Every other phone plays it right after this one.';
+  streamHint = 'Every other phone plays right after this one.';
+  $('#onboard-btn').hidden = false;
+  $('#onboard-btn').addEventListener('click', showOnboarding);
 }
 $('#wifi-hint').hidden = !onLan;
 // Streaming from a computer needs Chrome, Edge or Brave (only they can share a
@@ -2057,3 +2054,6 @@ if (params.has('host')) {
   S.name = 'Host';
   startSession('host', null);
 }
+
+// The first time the iPhone app opens, show how it works.
+if (inIosApp && !onboarded() && document.body.dataset.screen === 'home') showOnboarding();

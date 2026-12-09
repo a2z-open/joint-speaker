@@ -81,6 +81,8 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.json': 'application/json',
   '.webmanifest': 'application/manifest+json',
+  '.woff2': 'font/woff2',
+  '.mp4': 'video/mp4',
 };
 
 function clientIp(req) {

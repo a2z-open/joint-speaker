@@ -40,7 +40,7 @@ export async function startServer(port, env = {}) {
 }
 
 /** Returns null when no browser or the driver isn't available, so tests can skip. */
-export async function startBrowser({ headless = true } = {}) {
+export async function startBrowser({ headless = true, args: extra = [] } = {}) {
   let chromium;
   try {
     ({ chromium } = await import('playwright-core'));
@@ -52,6 +52,7 @@ export async function startBrowser({ headless = true } = {}) {
     '--mute-audio', // the room is virtual: nothing should come out of this computer
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
+    ...extra,
   ];
   // The driver's names for the installed browsers it can start; undefined is
   // its own downloaded browser.

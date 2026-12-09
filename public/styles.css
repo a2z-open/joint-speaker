@@ -4,13 +4,13 @@
    small pill buttons. On phones the artwork becomes a glossy 3D card that
    sways in sync on every phone while the music plays. */
 
-@property --c1 { syntax: '<color>'; inherits: true; initial-value: #0A3BFF; }
-@property --c2 { syntax: '<color>'; inherits: true; initial-value: #3FD0FF; }
-@property --c3 { syntax: '<color>'; inherits: true; initial-value: #001A8C; }
-@property --c4 { syntax: '<color>'; inherits: true; initial-value: #1B4BFF; }
+@property --c1 { syntax: '<color>'; inherits: true; initial-value: #FF2E88; }
+@property --c2 { syntax: '<color>'; inherits: true; initial-value: #FF8DC0; }
+@property --c3 { syntax: '<color>'; inherits: true; initial-value: #FFC2E0; }
+@property --c4 { syntax: '<color>'; inherits: true; initial-value: #E0367F; }
 
 :root {
-  --bg: #EDEDEF;
+  --bg: #E0367F;
   --ink: #0E0E10;
   --muted: #74747C;
   --white-60: rgba(255, 255, 255, 0.6);
@@ -19,21 +19,30 @@
   --live: #FF3B30;
   --good: #34D27B;
   --warn: #FFB224;
-  --font: 'Geist', system-ui, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+  --font: 'Inter', -apple-system, system-ui, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --spring: cubic-bezier(0.34, 1.4, 0.64, 1);
   color-scheme: light;
   transition: --c1 3s ease, --c2 3s ease, --c3 3s ease, --c4 3s ease;
 }
 
+/* Inter (SIL Open Font License, see Inter-LICENSE.txt), served by the app itself so it works offline. */
+@font-face {
+  font-family: 'Inter';
+  src: url('/InterVariable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; overflow-x: clip; }
-html { background: var(--bg); }
+html { background: var(--bg); touch-action: manipulation; } /* no double-tap zoom */
 body {
   min-height: 100dvh;
   /* faint dot grid on the page, like a lab notebook */
-  background: radial-gradient(rgba(14, 14, 16, 0.09) 1px, transparent 1.4px) 0 0 / 18px 18px, var(--bg);
+  background: var(--bg);
   color: var(--ink);
   font: 400 15px/1.45 var(--font);
   letter-spacing: -0.01em;
@@ -76,7 +85,6 @@ button, input { font: inherit; color: inherit; }
   inset: -10%;
   z-index: 0;
   pointer-events: none;
-  opacity: 0.45;
   transition: opacity 1.4s ease;
 }
 .ambient::after {
@@ -84,11 +92,8 @@ button, input { font: inherit; color: inherit; }
   content: '';
   position: absolute;
   inset: 0;
-  background: rgba(237, 237, 239, 0.55);
+  background: rgba(60, 0, 25, 0.12);
 }
-[data-screen='listen'] .ambient { opacity: 0.4; }
-[data-screen='listen'].on-air .ambient { opacity: 1; }
-[data-screen='listen'].on-air .ambient::after { background: rgba(237, 237, 239, 0.08); }
 
 /* ------------------------------------------------------------ Island */
 
@@ -136,22 +141,10 @@ button, input { font: inherit; color: inherit; }
 }
 .window {
   position: absolute;
-  inset: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
-  border-radius: 30px;
+  position: fixed;
+  inset: 0;
   overflow: hidden;
   isolation: isolate;
-  box-shadow: 0 50px 100px -40px rgba(20, 10, 60, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.25);
-}
-.window::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
-  pointer-events: none;
-}
-@media (min-width: 760px) {
-  .window { inset: 6vh max(5vw, 32px); border-radius: 36px; }
 }
 
 /* ------------------------------------------------- Dark glass panel */
@@ -273,7 +266,7 @@ button, input { font: inherit; color: inherit; }
   border-radius: 14px;
   border: 1.5px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.05);
-  font: 300 28px/1 var(--font);
+  font: 500 28px/1 var(--font);
   letter-spacing: 0;
   text-transform: uppercase;
   transition: border-color 0.2s ease, transform 0.25s var(--spring);
@@ -298,7 +291,7 @@ button, input { font: inherit; color: inherit; }
 .conn { display: inline-flex; }
 .conn i { width: 7px; height: 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 8px var(--good); }
 .conn.off i { background: var(--warn); box-shadow: none; }
-.code-big { font-size: 56px; font-weight: 200; letter-spacing: 0.04em; line-height: 1.05; }
+.code-big { font-size: 56px; font-weight: 500; letter-spacing: -0.01em; line-height: 1.05; }
 .dots { display: inline-flex; }
 .dots i {
   width: 14px;
@@ -528,7 +521,7 @@ button, input { font: inherit; color: inherit; }
 
 /* Big QR */
 .overlay.light {
-  background: rgba(237, 237, 239, 0.78);
+  background: rgba(255, 232, 242, 0.86);
   -webkit-backdrop-filter: blur(30px) saturate(1.4);
   backdrop-filter: blur(30px) saturate(1.4);
 }
@@ -536,7 +529,7 @@ button, input { font: inherit; color: inherit; }
 .tiny-ink { font-size: 13px; color: var(--muted); }
 .bigqr-code { background: #fff; border-radius: 30px; padding: 18px; box-shadow: 0 40px 80px -40px rgba(30, 20, 90, 0.45); }
 .bigqr-code img { display: block; width: min(74vw, 48vh, 460px); height: auto; aspect-ratio: 1; }
-.code-huge { font-size: clamp(56px, 11vh, 104px); font-weight: 200; letter-spacing: 0.08em; line-height: 1; color: var(--ink); }
+.code-huge { font-size: clamp(56px, 11vh, 104px); font-weight: 500; letter-spacing: 0.02em; line-height: 1; color: var(--ink); }
 .bigqr-inner .pill-row { width: min(74vw, 320px); }
 
 /* ---------------------------------------------- Listener: 3D card */
@@ -601,11 +594,11 @@ button, input { font: inherit; color: inherit; }
   align-self: center;
   justify-self: center;
   /* Never wider than the card: four of the widest letters (WWWW) take about
-     3.6 times the font size, in the app's font and in the iPhone's own. */
-  font-size: min(clamp(56px, 17vw, 84px), 27cqi);
+     3.8 times the font size in Inter at this weight. */
+  font-size: min(clamp(56px, 17vw, 84px), 26cqi);
   white-space: nowrap;
-  font-weight: 200;
-  letter-spacing: -0.02em;
+  font-weight: 500;
+  letter-spacing: -0.03em;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 2px 30px rgba(0, 0, 0, 0.15);
@@ -627,7 +620,7 @@ button, input { font: inherit; color: inherit; }
 .face-foot { display: flex; justify-content: space-between; gap: 10px; }
 .face-foot span:last-child { flex: none; font-variant-numeric: tabular-nums; }
 
-.listen-tip { font-size: 12.5px; color: var(--muted); }
+.listen-tip { font-size: 13px; color: rgba(255, 255, 255, 0.85); }
 .on-air .listen-tip { color: rgba(14, 14, 16, 0.7); }
 .listen-actions { display: flex; gap: 8px; }
 
@@ -648,3 +641,94 @@ button, input { font: inherit; color: inherit; }
 
 /* The host iPhone is playing out loud, ahead of the party. */
 #live-tip.warn { color: #FFE45C; font-weight: 500; }
+
+/* ------------------------------------------- Onboarding (onboarding.js) */
+
+.onboard {
+  --pink: #E0367F;
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  padding: calc(env(safe-area-inset-top) + 14px) 22px calc(env(safe-area-inset-bottom) + 18px);
+  color: #fff;
+  text-align: center;
+  background:
+    radial-gradient(90% 55% at 95% 0%, #FFC2E0 0%, transparent 60%),
+    radial-gradient(100% 60% at 0% 45%, #FF2E88 0%, transparent 65%),
+    radial-gradient(90% 50% at 70% 100%, #FF8DC0 0%, transparent 60%),
+    var(--pink);
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.onboard.on { opacity: 1; }
+
+.ob-top { display: flex; align-items: center; gap: 16px; min-height: 40px; }
+.ob-progress { flex: 1; height: 12px; border-radius: 99px; background: rgba(255, 255, 255, 0.28); overflow: hidden; }
+.ob-progress span {
+  display: block;
+  width: 20%;
+  height: 100%;
+  border-radius: inherit;
+  background: #fff;
+  box-shadow: inset 0 -3px 0 rgba(240, 37, 122, 0.16);
+  transition: width 0.55s var(--spring);
+}
+.ob-skip { appearance: none; border: 0; background: none; padding: 8px 2px; color: rgba(255, 255, 255, 0.88); font: 600 15px/1 var(--font); cursor: pointer; }
+
+.ob-pages { position: relative; }
+.ob-page {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  justify-items: center;
+  gap: 12px;
+  padding: 30px 0 18px;
+  opacity: 0;
+  transform: translateX(48px);
+  transition: opacity 0.3s ease, transform 0.5s var(--ease-out);
+}
+.ob-page.past { transform: translateX(-48px); }
+.ob-page.active { opacity: 1; transform: none; }
+.ob-title { grid-row: 1; margin: 0; max-width: 340px; font-size: 34px; font-weight: 500; line-height: 1.04; letter-spacing: -0.04em; text-wrap: balance; }
+.ob-body { grid-row: 2; max-width: 320px; font-size: 17px; line-height: 1.4; letter-spacing: -0.01em; color: rgba(255, 255, 255, 0.86); text-wrap: pretty; }
+
+.ob-next {
+  appearance: none;
+  width: 100%;
+  height: 56px;
+  border: 0;
+  border-radius: 18px;
+  background: #fff;
+  color: #D9136F;
+  font: 700 17px/1 var(--font);
+  letter-spacing: -0.01em;
+  box-shadow: 0 5px 0 rgba(120, 0, 50, 0.32);
+  cursor: pointer;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+.ob-next:active { transform: translateY(5px); box-shadow: 0 0 0 rgba(120, 0, 50, 0.32); }
+
+/* The stage: a clip of the real app's cards (see-through around them), as big as the room allows. */
+.ob-stage { grid-row: 3; width: 100%; min-height: 0; }
+.ob-stage video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.active .ob-stage video { animation: ob-pop 0.6s var(--spring) both; }
+@keyframes ob-pop { from { opacity: 0; transform: translateY(26px) scale(0.94); } }
+
+.link-btn { appearance: none; justify-self: center; border: 0; background: none; padding: 6px 10px; color: var(--white-60); font: 500 12px/1 var(--font); cursor: pointer; }
+
+@media (prefers-reduced-motion: reduce) {
+  .onboard, .onboard * { animation: none !important; transition: none !important; }
+}
+
+/* Voice: lowercase, like a friend texting. Party codes stay in capitals. */
+.panel-title, .panel-sub, .panel-foot, .tiny, .tiny-ink, .or, .pill, .seg button, .panel-actions button,
+.listen-tip, .island-text, .set-row > span, .sync-note, .bar-label, .live-text, .link-btn {
+  text-transform: lowercase;
+}
+.panel-title { letter-spacing: -0.03em; }

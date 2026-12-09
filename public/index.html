@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#EDEDEF">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#E0367F">
   <meta name="color-scheme" content="light">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,9 +13,7 @@
   <title>Joint Speaker</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@200;300;400;500;600&display=swap" rel="stylesheet">
+  <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body data-screen="home">
@@ -49,6 +47,7 @@
 
     <p id="wifi-hint" class="panel-foot">Use the same Wi-Fi as the host, or the host’s hotspot</p>
     <p id="chrome-hint" class="panel-foot panel-foot-sub" hidden>Hosting from a computer? Use Chrome, Edge or Brave to stream music. Safari and Firefox can only play song files, but friends can join from any browser.</p>
+    <button id="onboard-btn" class="link-btn" type="button" hidden>how it works</button>
   </form>
 </main>
 
@@ -231,6 +230,48 @@
     <p class="panel-title">Sound paused</p>
     <button id="resume-btn" class="pill pill-white pill-block" type="button">Resume</button>
   </div>
+</div>
+
+<!-- First-run onboarding (onboarding.js): five pages, each a short clip of the real app (scripts/make-walkthrough.mjs). -->
+<div id="onboard" class="onboard" role="dialog" aria-modal="true" aria-label="How Joint Speaker works" hidden>
+  <div class="ob-top">
+    <div class="ob-progress" aria-hidden="true"><span></span></div>
+    <button class="ob-skip" type="button">skip</button>
+  </div>
+
+  <div class="ob-pages">
+    <section class="ob-page" aria-label="1 of 5">
+      <div class="ob-stage" aria-hidden="true"><video muted playsinline loop preload="none" data-src="/walk-1.mp4"></video></div>
+      <h2 class="ob-title">every phone, one big speaker</h2>
+      <p class="ob-body">turn everyone’s phones into one loud speaker that plays in perfect sync.</p>
+    </section>
+
+    <section class="ob-page" aria-label="2 of 5">
+      <div class="ob-stage" aria-hidden="true"><video muted playsinline loop preload="none" data-src="/walk-2.mp4"></video></div>
+      <h2 class="ob-title">start a party</h2>
+      <p class="ob-body">on the phone with the music, tap start a party. you get a 4-letter code.</p>
+    </section>
+
+    <section class="ob-page" aria-label="3 of 5">
+      <div class="ob-stage" aria-hidden="true"><video muted playsinline loop preload="none" data-src="/walk-3.mp4"></video></div>
+      <h2 class="ob-title">friends join in seconds</h2>
+      <p class="ob-body">they scan your code or type it in. same wi-fi, or your personal hotspot.</p>
+    </section>
+
+    <section class="ob-page" aria-label="4 of 5">
+      <div class="ob-stage" aria-hidden="true"><video muted playsinline loop preload="none" data-src="/walk-4.mp4"></video></div>
+      <h2 class="ob-title">press play</h2>
+      <p class="ob-body">tap start streaming, then start broadcast. every other phone plays right after this one.</p>
+    </section>
+
+    <section class="ob-page" aria-label="5 of 5">
+      <div class="ob-stage" aria-hidden="true"><video muted playsinline loop preload="none" data-src="/walk-5.mp4"></video></div>
+      <h2 class="ob-title">perfectly in sync</h2>
+      <p class="ob-body">sounds a little off? tap sync, then auto-sync. it lines every phone up in seconds.</p>
+    </section>
+  </div>
+
+  <button class="ob-next" type="button">continue</button>
 </div>
 
 <template id="nudge-tpl">

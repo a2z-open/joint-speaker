@@ -487,6 +487,8 @@ nonisolated final class PartyServer: @unchecked Sendable {
     case "png": "image/png"
     case "json": "application/json"
     case "webmanifest": "application/manifest+json"
+    case "woff2": "font/woff2"
+    case "mp4": "video/mp4"
     default: "application/octet-stream"
     }
   }
