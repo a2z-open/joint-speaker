@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Asks for the server address. Only shown in testing builds with no built-in
-/// server (Config.xcconfig → JS_SERVER_HOST); the public app never asks.
+#if DEBUG
+/// Asks for the server address. Only in testing builds, when the built-in
+/// server didn't start; the App Store build shows StartFailedView instead.
 struct ServerSetupView: View {
   let onConnect: (URL) -> Void
 
@@ -49,6 +50,25 @@ struct ServerSetupView: View {
     onConnect(url)
   }
 }
+#endif
+
+/// The party server built into this app didn't start (very rare).
+struct StartFailedView: View {
+  let retry: () -> Void
+
+  var body: some View {
+    GlassCard {
+      Text("Couldn’t start the party")
+        .font(.custom("InterVariable-Medium", size: 22))
+      Text("Something on this iPhone got in the way. Try again, or close Joint Speaker and open it again.")
+        .font(.custom("InterVariable", size: 15, relativeTo: .subheadline))
+        .foregroundStyle(.white.opacity(0.65))
+        .multilineTextAlignment(.center)
+        .padding(.bottom, 6)
+      PillButton(title: "Try again", style: .white, action: retry)
+    }
+  }
+}
 
 /// While the party page loads. A server that was asleep can take a while.
 struct ConnectingView: View {
@@ -85,7 +105,7 @@ struct OfflineView: View {
     GlassCard {
       Text("Can’t reach the party")
         .font(.custom("InterVariable-Medium", size: 22))
-      Text("Check your internet connection. Trying again…")
+      Text("Trying again…")
         .font(.custom("InterVariable", size: 15, relativeTo: .subheadline))
         .foregroundStyle(.white.opacity(0.65))
         .multilineTextAlignment(.center)

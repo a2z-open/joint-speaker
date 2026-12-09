@@ -34,6 +34,7 @@ const PAD = 56; // device pixels kept around the app's cards
 const TIDY = `
   .island { display: none !important; }
   .listen-tip, .listen-actions { visibility: hidden; } /* far below the card: just the card */
+  .listen::before { display: none !important; } /* and so not the shade behind them either */
   #bigqr-link, #bigqr-link ~ .tiny-ink { display: none !important; } /* the address and the Wi-Fi note */
   .diag { display: none !important; } /* the sync sheet's numbers for testers */
   /* Only while finding where the cards are: everything else see-through. */

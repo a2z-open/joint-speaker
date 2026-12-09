@@ -777,10 +777,33 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const fmtDelay = (ms) => `${(ms / 1000).toFixed(1)} s`;
 const fmtGap = (ms) => `${(ms / 1000).toFixed(ms < 1000 ? 2 : 1)} s`;
 
+/**
+ * Shrinks the party code only if it doesn't fit beside the QR code: a code
+ * of wide letters (WMWM) is about a third wider than most.
+ */
+function fitHostCode() {
+  const el = $('#host-code');
+  el.style.fontSize = '';
+  const room = el.clientWidth;
+  const need = el.scrollWidth;
+  if (room && need > room) el.style.fontSize = `${Math.floor((parseFloat(getComputedStyle(el).fontSize) * room) / need)}px`;
+}
+// Fit again whenever the room for it changes, including when the host screen
+// first shows (while hidden it has no width, so the fit above can't happen).
+let codeRoom = 0;
+new ResizeObserver(([entry]) => {
+  if (entry.contentRect.width === codeRoom) return;
+  codeRoom = entry.contentRect.width;
+  fitHostCode();
+}).observe($('.host-id'));
+
 function renderHost() {
   const st = S.state;
   if (!st) return;
-  $('#host-code').textContent = st.room;
+  if ($('#host-code').textContent !== st.room) {
+    $('#host-code').textContent = st.room;
+    fitHostCode();
+  }
   $('#host-code').setAttribute('aria-label', `Party code ${st.room.split('').join(' ')}`);
   $('#host-sub').textContent = plural(st.speakers, 'speaker');
 
@@ -2086,8 +2109,8 @@ if (inIosApp) {
   $('#onboard-btn').addEventListener('click', showOnboarding);
 }
 $('#wifi-hint').hidden = !onLan;
-// Streaming from a computer needs Chrome, Edge or Brave (only they can share a
-// tab's sound); remind anyone hosting from another computer browser.
+// Streaming from a computer needs a browser that can share a tab's sound (see
+// sharesTabSound); remind anyone hosting from one that can't.
 $('#chrome-hint').hidden = sharesTabSound || isMobile || inIosApp;
 renderHome();
 

@@ -44,21 +44,25 @@ struct RootView: View {
               offline = false
               reloads += 1
             },
-            changeServer: ServerAddress.fixed == nil ? { switchServer(to: nil) } : nil)
+            changeServer: changeServer)
         } else if !loaded {
           ConnectingView()
         }
       } else if starting {
         ConnectingView()
       } else {
-        ServerSetupView { switchServer(to: $0) }
+        #if DEBUG
+          // A testing build whose built-in server didn't start: ask for another.
+          ServerSetupView { switchServer(to: $0) }
+        #else
+          StartFailedView { Task { await startParty() } }
+        #endif
       }
     }
     .task {
       PartyActivityController.shared.appLaunched()
       guard server == nil else { return }
-      server = await LocalParty.start()
-      starting = false
+      await startParty()
     }
     // A party needs the screen on: the page shows the code and the live meter.
     .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
@@ -67,6 +71,22 @@ struct RootView: View {
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
       Task { await HostSpeaker.shared.appCameToFront() }
     }
+  }
+
+  /// Starts the party server built into this app.
+  private func startParty() async {
+    starting = true
+    server = await LocalParty.start()
+    starting = false
+  }
+
+  /// Only testing builds without a built-in server can switch to another server.
+  private var changeServer: (() -> Void)? {
+    #if DEBUG
+      ServerAddress.fixed == nil ? { switchServer(to: nil) } : nil
+    #else
+      nil
+    #endif
   }
 
   private func switchServer(to url: URL?) {
