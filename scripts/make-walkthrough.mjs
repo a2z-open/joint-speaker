@@ -2,16 +2,19 @@
 // as the iPhone app shows it, one per page of the first-run onboarding
 // (public/onboarding.js). One recorded host phone and one recorded guest phone
 // go through a whole party; each clip is cut out of their recordings.
-// Only the app's cards are kept: the page is recorded see-through (no artwork
-// behind it), cropped to what it draws, and saved as HEVC with alpha, so the
-// cards sit straight on the onboarding's pink.
+// Each clip shows the app as it looks, moving artwork and all, minus its status
+// pill and some small print. It is cropped around the app's cards to one size for
+// all five clips, and saved as H.264, which every iPhone (and the Simulator)
+// plays. The onboarding shows each clip as a rounded window.
 // Re-run it whenever the screens change:
 //   node scripts/make-walkthrough.mjs
-// Needs a Mac (VideoToolbox's HEVC-with-alpha encoder), Chrome (or the
-// playwright-core browser) and ffmpeg. Frames come from Chrome's own screencast.
+// Needs Chrome (or the playwright-core browser), ffmpeg with libx264, and
+// Python with Pillow (to find where the cards are).
+// FFMPEG=/path/to/ffmpeg picks an ffmpeg that is not on the PATH.
+// Frames come from Chrome's own screencast.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,18 +25,22 @@ const work = mkdtempSync(path.join(tmpdir(), 'walkthrough-'));
 const PORT = 3091;
 const W = 390;
 const H = 844;
-const ffmpeg = (...args) => execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...args]);
-const PAD = 24; // device pixels kept around what the app draws
+const FFMPEG = process.env.FFMPEG || 'ffmpeg';
+const ffmpegEnv = { ...process.env, DYLD_LIBRARY_PATH: process.env.FFMPEG ? path.dirname(FFMPEG) : process.env.DYLD_LIBRARY_PATH ?? '' };
+const ffmpeg = (...args) => execFileSync(FFMPEG, ['-y', '-loglevel', 'error', ...args], { env: ffmpegEnv });
+const PAD = 56; // device pixels kept around the app's cards
 
-// Just the app's cards: no artwork, no dimming behind sheets, no status pill.
-const CARDS_ONLY = `
-  html, body { background: transparent !important; }
-  .ambient, .window, .island { display: none !important; }
+// The app as it looks, with less to read: no status pill, no small print.
+const TIDY = `
+  .island { display: none !important; }
   .listen-tip, .listen-actions { visibility: hidden; } /* far below the card: just the card */
-  #bigqr .tiny-ink { color: rgba(255, 255, 255, 0.9) !important; } /* drawn for the sheet's light wash, now gone */
-  .overlay { background: transparent !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-  body:has(.overlay:not([hidden])) .screen { visibility: hidden; }
-  .panel { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important; }`;
+  #bigqr-link, #bigqr-link ~ .tiny-ink { display: none !important; } /* the address and the Wi-Fi note */
+  .diag { display: none !important; } /* the sync sheet's numbers for testers */
+  /* Only while finding where the cards are: everything else see-through. */
+  html.measure, html.measure body { background: transparent !important; }
+  html.measure .ambient, html.measure .window { visibility: hidden !important; }
+  html.measure .overlay { background: transparent !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  html.measure body:has(.overlay:not([hidden])) .screen { visibility: hidden; }`;
 
 const server = await startServer(PORT);
 const browser = await startBrowser({ args: ['--force-device-scale-factor=2'] }); // screencast frames at 2x, sharp on a phone
@@ -49,7 +56,7 @@ async function phone(inApp) {
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
   });
   await context.addInitScript((app) => {
-    localStorage.setItem('onboarded', '1'); // no onboarding inside the onboarding's own clips
+    localStorage.setItem('onboarded2', '1'); // no onboarding inside the onboarding's own clips
     if (app) {
       window.webkit = { messageHandlers: { jointSpeaker: { postMessage() {} } } };
       window.JointSpeakerNative = { version: 3 };
@@ -58,9 +65,8 @@ async function phone(inApp) {
   const page = await context.newPage();
   page.on('pageerror', (e) => console.error('  page error:', e.message));
   await page.goto(`http://localhost:${PORT}/`);
-  await page.addStyleTag({ content: CARDS_ONLY });
+  await page.addStyleTag({ content: TIDY });
   const cdp = await context.newCDPSession(page);
-  await cdp.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
   await page.waitForTimeout(1500); // fonts
   return { context, page, cdp };
 }
@@ -82,8 +88,25 @@ async function tap(page, selector) {
   await page.click(selector);
 }
 
-/** Records what `act` shows: Chrome's screencast frames, timed as they came, as concat-list lines. */
+/** A see-through picture of just the app's cards, to find where they are. */
+async function cards(page, name) {
+  const file = path.join(work, `${name}.png`);
+  await page.evaluate(() => document.documentElement.classList.add('measure'));
+  await page.screenshot({ path: file, omitBackground: true });
+  await page.evaluate(() => document.documentElement.classList.remove('measure'));
+  // Let the page draw itself whole again first: the screencast's first frame is
+  // whatever was drawn last, and a see-through frame comes out black in the clip.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.waitForTimeout(250);
+  return file;
+}
+
+/**
+ * Records what `act` shows: Chrome's screencast frames, timed as they came, as
+ * concat-list lines, and where the cards are when it starts and ends.
+ */
 async function clip(ph, name, act) {
+  const before = await cards(ph.page, `${name}-before`);
   const dir = path.join(work, name);
   mkdirSync(dir);
   const frames = [];
@@ -99,28 +122,62 @@ async function clip(ph, name, act) {
   const end = Date.now() / 1000;
   await ph.cdp.send('Page.stopScreencast');
   ph.cdp.off('Page.screencastFrame', onFrame);
-  return frames.map((f, i) => `file '${f.file}'\nduration ${Math.max(0.001, (frames[i + 1]?.t ?? end) - f.t).toFixed(4)}`);
+  const after = await cards(ph.page, `${name}-after`);
+  const lines = frames.map((f, i) => `file '${f.file}'\nduration ${Math.max(0.001, (frames[i + 1]?.t ?? end) - f.t).toFixed(4)}`);
+  checkEnds(name, lines);
+  return { lines, shots: [before, after] };
 }
 
-/** Saves recorded clips, one after another, as public/walk-<n>.mp4, cropped to what the app draws and see-through around it. */
-function encode(n, ...clips) {
-  const lines = clips.flat();
-  const list = path.join(work, `walk-${n}.txt`);
-  writeFileSync(list, [...lines, lines.at(-1).split('\n')[0]].join('\n')); // the last frame again, so its duration counts
-  const input = ['-f', 'concat', '-safe', '0', '-i', list];
-  const log = spawnSync('ffmpeg', ['-hide_banner', ...input, '-vf', 'alphaextract,bbox=min_val=16', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
-  const boxes = [...log.matchAll(/x1:(\d+) x2:(\d+) y1:(\d+) y2:(\d+)/g)].map((m) => m.slice(1).map(Number));
-  const png = readFileSync(lines[0].match(/file '(.+)'/)[1]);
-  const [fw, fh] = [png.readUInt32BE(16), png.readUInt32BE(20)]; // the frames' own size
-  if (!boxes.length || boxes.every(([x1, x2, y1, y2]) => x1 === 0 && y1 === 0 && x2 >= fw - 1 && y2 >= fh - 1)) {
-    throw new Error(`walk-${n}: the recording has no see-through background`);
-  }
-  const x = Math.max(0, Math.min(...boxes.map((b) => b[0])) - PAD) & ~1;
-  const y = Math.max(0, Math.min(...boxes.map((b) => b[2])) - PAD) & ~1;
-  const w = (Math.min(fw, Math.max(...boxes.map((b) => b[1])) + PAD) - x) & ~1;
-  const h = (Math.min(fh, Math.max(...boxes.map((b) => b[3])) + PAD) - y) & ~1;
-  ffmpeg(...input, '-vf', `fps=30,crop=${w}:${h}:${x}:${y}`, '-an', '-c:v', 'hevc_videotoolbox', '-q:v', '65',
-    '-alpha_quality', '0.9', '-pix_fmt', 'bgra', '-tag:v', 'hvc1', '-movflags', '+faststart', path.join(root, 'public', `walk-${n}.mp4`));
+/** Where the app's cards are in recorded clips: the box around them at each clip's start and end. */
+function measure(...clips) {
+  const lines = clips.flatMap((c) => c.lines);
+  const shots = clips.flatMap((c) => c.shots);
+  const find = `import sys\nfrom PIL import Image\nbs = [Image.open(f).getchannel('A').point(lambda a: 255 if a >= 16 else 0).getbbox() for f in sys.argv[1:]]\nbs = [b for b in bs if b]\nim = Image.open(sys.argv[1])\nprint(im.width, im.height, *([min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)] if bs else []))`;
+  const out = spawnSync('python3', ['-c', find, ...shots], { encoding: 'utf8' });
+  const [fw, fh, x1, y1, x2, y2] = out.stdout.trim().split(' ').map(Number);
+  if (!(x2 > x1)) throw new Error(`no cards found ${out.stderr}`);
+  return { lines, fw, fh, x1, y1, x2, y2 };
+}
+
+/** Stops if a recorded part starts or ends on a dark (see-through) frame, which would flash black as the clip loops. */
+function checkEnds(name, lines) {
+  const files = lines.map((l) => l.match(/file '(.+)'/)[1]);
+  const ends = [...files.slice(0, 4), ...files.slice(-4)];
+  const code = `import sys\nfrom PIL import Image, ImageStat\nfor f in sys.argv[1:]:\n  im = Image.open(f).convert('RGB').resize((64, 128))\n  print(sum(ImageStat.Stat(im).mean) / 3)`;
+  const out = spawnSync('python3', ['-c', code, ...ends], { encoding: 'utf8' });
+  const means = out.stdout.trim().split('\n').map(Number);
+  if (means.some((m) => !(m >= 60))) throw new Error(`${name}: a dark frame at its start or end (${means.map(Math.round)})`);
+}
+
+/** Saves each clip as public/walk-<n>.mp4: all one size, each centred on what it shows. */
+function encodeAll(clips) {
+  const boxes = clips.map((c) => measure(...c));
+  const even = (v) => v & ~1;
+  const w = even(Math.min(boxes[0].fw, Math.max(...boxes.map((b) => b.x2 - b.x1)) + 2 * PAD));
+  const h = even(Math.min(boxes[0].fh, Math.max(...boxes.map((b) => b.y2 - b.y1)) + 2 * PAD));
+  boxes.forEach((b, i) => {
+    const x = even(Math.max(0, Math.min(b.fw - w, Math.round((b.x1 + b.x2 - w) / 2))));
+    const y = even(Math.max(0, Math.min(b.fh - h, Math.round((b.y1 + b.y2 - h) / 2))));
+    const list = path.join(work, `walk-${i + 1}.txt`);
+    writeFileSync(list, [...b.lines, b.lines.at(-1).split('\n')[0]].join('\n')); // the last frame again, so its duration counts
+    ffmpeg('-f', 'concat', '-safe', '0', '-i', list,
+      '-vf', `crop=${w}:${h}:${x}:${y},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p`, '-r', '30', '-an',
+      '-c:v', 'libx264', '-preset', 'slow', '-crf', '21', '-profile:v', 'high', '-colorspace', 'bt709', '-color_primaries', 'bt709',
+      '-color_trc', 'bt709', '-color_range', 'tv', '-movflags', '+faststart', path.join(root, 'public', `walk-${i + 1}.mp4`));
+  });
+  console.log(`clips are ${w / 2} × ${h / 2} points`);
+}
+
+/** A mono 16-bit WAV file of `seconds` of sound(t). */
+function wav(seconds, sound, rate = 44100) {
+  const n = seconds * rate;
+  const buf = Buffer.alloc(44 + n * 2);
+  buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVEfmt ', 8);
+  buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(rate, 24); buf.writeUInt32LE(rate * 2, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
+  buf.write('data', 36); buf.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(Math.max(-1, Math.min(1, sound(i / rate))) * 32767), 44 + i * 2);
+  return buf;
 }
 
 const hasCode = () => /^[A-Z0-9]{4}$/.test(document.querySelector('#host-code').textContent.trim());
@@ -225,8 +282,8 @@ try {
   await host.page.click('#sync-close');
 
   // 1 — every phone, one big speaker: a song plays and the friend's phone comes alive
-  const song = path.join(work, 'party mix.m4a');
-  ffmpeg('-f', 'lavfi', '-i', 'aevalsrc=0.4*sin(2*PI*110*t)*(0.55+0.45*sin(2*PI*2*t))+0.2*sin(2*PI*220*t):s=44100:d=40', '-c:a', 'aac', song);
+  const song = path.join(work, 'party mix.wav');
+  writeFileSync(song, wav(40, (t) => 0.4 * Math.sin(2 * Math.PI * 110 * t) * (0.55 + 0.45 * Math.sin(2 * Math.PI * 2 * t)) + 0.2 * Math.sin(2 * Math.PI * 220 * t)));
   await host.page.click('[data-tab=file]');
   await host.page.setInputFiles('#file-empty .file-input', song);
   await host.page.waitForFunction(() => !document.querySelector('#play-btn').disabled && !document.querySelector('#track-box').hidden, null, { timeout: 30000 });
@@ -238,11 +295,7 @@ try {
 
 
   // The onboarding's five clips, in its order.
-  encode(1, listen);
-  encode(2, party);
-  encode(3, invite, join);
-  encode(4, stream);
-  encode(5, sync);
+  encodeAll([[listen], [party], [invite, join], [stream], [sync]]);
   console.log('wrote public/walk-1.mp4 … walk-5.mp4');
 } finally {
   await browser.close();

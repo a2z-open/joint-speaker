@@ -1,7 +1,7 @@
 import Foundation
 
 /// Brings the captured sound back up to full level while this iPhone is also
-/// a party speaker (the "Play on this iPhone too" switch).
+/// a party speaker (HostSpeaker, which plays along while this iPhone streams).
 ///
 /// In that mode iOS may turn the music app down a little, and the broadcast may
 /// receive that quieter sound. Party music regularly reaches full level, so
@@ -44,7 +44,7 @@ struct Leveler {
       since = now
     }
     // Switched off: ease back to no gain rather than dropping at once.
-    let from = gain
+    var from = gain
     if !active, gain == 1 { return }
 
     var target: Float = 1
@@ -68,8 +68,12 @@ struct Leveler {
     } else {
       gain = max(target, gain * Float(pow(10, -12 * seconds / 20)))  // -12 dB a second
     }
-    // Never past full scale.
-    if chunk.peak * gain > 0.98 { gain = max(1, 0.98 / max(chunk.peak, 0.0001)) }
+    // Never past full scale: not even at the start of this chunk, where the
+    // ramp below would still use the old, higher gain and clip hard.
+    if chunk.peak * gain > 0.98 {
+      gain = max(1, 0.98 / max(chunk.peak, 0.0001))
+      from = min(from, gain)
+    }
     if !active, abs(gain - 1) < 0.01 { gain = 1 }
 
     // Spread the change from `from` to `gain` over the chunk: no steps.

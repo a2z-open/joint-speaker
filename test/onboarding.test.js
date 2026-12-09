@@ -41,27 +41,29 @@ async function open(t, inApp = true) {
 }
 
 const title = (page) => page.textContent('.ob-page.active .ob-title');
-const clipPlays = (page) => page.waitForFunction(() => {
-  const v = document.querySelector('.ob-page.active video');
-  return !v.paused && v.currentTime > 0.3;
-});
-const playingCount = (page) => page.$$eval('#onboard video', (vs) => vs.filter((v) => !v.paused).length);
+const button = (page) => page.textContent('.ob-next');
+const TITLES = ['every phone, one speaker', 'start a party', 'friends join in seconds', 'press play', 'perfectly in sync'];
 
-test('first open walks through five pages, then stays done', { skip, timeout: 60000 }, async (t) => {
+test('first open walks through five steps, each with its clip of the app, then stays done', { skip, timeout: 60000 }, async (t) => {
   const page = await open(t);
   await page.waitForSelector('#onboard.on');
   const seen = [];
-  for (let i = 0; i < 5; i++) {
-    await clipPlays(page); // each page plays its clip of the real app, and only that one
-    assert.equal(await playingCount(page), 1);
+  for (let i = 0; i < TITLES.length; i++) {
     seen.push(await title(page));
-    if (i < 4) await page.click('.ob-next');
+    // This step's clip is showing, fetched whole from the app itself (its built-in server can't serve byte ranges).
+    assert.equal(await page.$eval('video.ob-art.active', (v) => v.dataset.src), `/walk-${i + 1}.mp4`);
+    assert.equal(await page.$$eval('video.ob-art.active', (v) => v.length), 1);
+    await page.waitForFunction(() => document.querySelector('video.ob-art.active').src.startsWith('blob:'));
+    assert.equal(await page.getAttribute('.ob-steps', 'aria-valuenow'), String(i + 1));
+    assert.equal(await button(page), i === TITLES.length - 1 ? 'get started' : 'continue');
+    await page.click('.ob-next');
   }
-  assert.deepEqual(seen, ['every phone, one big speaker', 'start a party', 'friends join in seconds', 'press play', 'perfectly in sync']);
-  assert.equal(await page.textContent('.ob-next'), 'let’s party');
-  await page.click('.ob-next');
+  assert.deepEqual(seen, TITLES);
   await page.waitForSelector('#onboard', { state: 'hidden' });
-  assert.equal(await playingCount(page), 0, 'clips stop once it closes');
+  for (let i = 1; i <= 5; i++) {
+    const res = await page.request.get(`http://localhost:${PORT}/walk-${i}.mp4`);
+    assert.equal(res.status(), 200, `walk-${i}.mp4 is there`);
+  }
 
   await page.reload();
   await page.waitForTimeout(1000);
@@ -69,8 +71,24 @@ test('first open walks through five pages, then stays done', { skip, timeout: 60
   assert.ok(await page.evaluate(() => document.fonts.check('500 16px Inter')), 'Inter is loaded');
   await page.click('#onboard-btn'); // how it works
   await page.waitForSelector('#onboard.on');
-  assert.equal(await title(page), 'every phone, one big speaker');
+  assert.equal(await title(page), TITLES[0], 'it starts again from the first step');
   await page.click('.ob-skip');
+  await page.waitForSelector('#onboard', { state: 'hidden' });
+});
+
+test('back and the arrow keys move between steps, and escape closes', { skip, timeout: 30000 }, async (t) => {
+  const page = await open(t);
+  await page.waitForSelector('#onboard.on');
+  assert.ok(await page.$eval('.ob-back', (b) => getComputedStyle(b).visibility === 'hidden'), 'no back on the first step');
+  await page.click('.ob-next');
+  await page.click('.ob-next');
+  await page.click('.ob-back');
+  assert.equal(await title(page), TITLES[1]);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await title(page), TITLES[2]);
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await title(page), TITLES[1]);
+  await page.keyboard.press('Escape');
   await page.waitForSelector('#onboard', { state: 'hidden' });
 });
 
@@ -84,9 +102,9 @@ test('swiping moves between pages', { skip, timeout: 30000 }, async (t) => {
     await page.mouse.up();
   };
   await swipe(300, 100);
-  assert.equal(await title(page), 'start a party');
+  assert.equal(await title(page), TITLES[1]);
   await swipe(100, 300);
-  assert.equal(await title(page), 'every phone, one big speaker');
+  assert.equal(await title(page), TITLES[0]);
 });
 
 test('a plain browser never shows the onboarding', { skip, timeout: 30000 }, async (t) => {

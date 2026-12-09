@@ -487,7 +487,6 @@ button, input { font: inherit; color: inherit; }
 .sync-list li.miss span:last-child { color: var(--warn); }
 .flag { display: inline-block; width: 6px; height: 6px; margin: 0 0 6px 3px; border-radius: 50%; background: var(--warn); }
 .flag[hidden] { display: none; }
-.beta { margin-left: 6px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--white-45); }
 .nudge-wrap { display: grid; gap: 6px; }
 .nudge-wrap .tiny { text-align: left; padding-left: 4px; }
 .diag { font-size: 10.5px; color: rgba(255, 255, 255, 0.35); font-variant-numeric: tabular-nums; }
@@ -643,87 +642,119 @@ button, input { font: inherit; color: inherit; }
 #live-tip.warn { color: #FFE45C; font-weight: 500; }
 
 /* ------------------------------------------- Onboarding (onboarding.js) */
+/* Five quiet steps on the app's own moving artwork. Each shows a short clip of
+   the real app above one line of words, with the app's own white button. */
 
 .onboard {
-  --pink: #E0367F;
+  --expo: cubic-bezier(0.16, 1, 0.3, 1);
   position: fixed;
   inset: 0;
   z-index: 80;
   display: grid;
-  grid-template-rows: auto 1fr auto;
-  padding: calc(env(safe-area-inset-top) + 14px) 22px calc(env(safe-area-inset-bottom) + 18px);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  padding: calc(env(safe-area-inset-top) + 4px) 24px calc(env(safe-area-inset-bottom) + 20px);
   color: #fff;
   text-align: center;
-  background:
-    radial-gradient(90% 55% at 95% 0%, #FFC2E0 0%, transparent 60%),
-    radial-gradient(100% 60% at 0% 45%, #FF2E88 0%, transparent 65%),
-    radial-gradient(90% 50% at 70% 100%, #FF8DC0 0%, transparent 60%),
-    var(--pink);
+  background: var(--bg);
+  isolation: isolate;
   opacity: 0;
-  transition: opacity 0.35s ease;
+  transition: opacity 0.3s ease;
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
 }
 .onboard.on { opacity: 1; }
-
-.ob-top { display: flex; align-items: center; gap: 16px; min-height: 40px; }
-.ob-progress { flex: 1; height: 12px; border-radius: 99px; background: rgba(255, 255, 255, 0.28); overflow: hidden; }
-.ob-progress span {
-  display: block;
-  width: 20%;
-  height: 100%;
-  border-radius: inherit;
-  background: #fff;
-  box-shadow: inset 0 -3px 0 rgba(240, 37, 122, 0.16);
-  transition: width 0.55s var(--spring);
-}
-.ob-skip { appearance: none; border: 0; background: none; padding: 8px 2px; color: rgba(255, 255, 255, 0.88); font: 600 15px/1 var(--font); cursor: pointer; }
-
-.ob-pages { position: relative; }
-.ob-page {
+.onboard > .window { z-index: -2; }
+/* A deeper pink under the words and the top buttons, so they read on any part of the artwork. */
+.onboard::after {
+  content: '';
   position: absolute;
   inset: 0;
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  justify-items: center;
-  gap: 12px;
-  padding: 30px 0 18px;
-  opacity: 0;
-  transform: translateX(48px);
-  transition: opacity 0.3s ease, transform 0.5s var(--ease-out);
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(150, 10, 68, 0.78) 0%, rgba(150, 10, 68, 0.5) calc(env(safe-area-inset-top) + 48px), rgba(150, 10, 68, 0) calc(env(safe-area-inset-top) + 120px), rgba(150, 10, 68, 0) 52%, rgba(146, 10, 66, 0.82) 72%, rgba(140, 9, 63, 0.92) 100%);
 }
-.ob-page.past { transform: translateX(-48px); }
-.ob-page.active { opacity: 1; transform: none; }
-.ob-title { grid-row: 1; margin: 0; max-width: 340px; font-size: 34px; font-weight: 500; line-height: 1.04; letter-spacing: -0.04em; text-wrap: balance; }
-.ob-body { grid-row: 2; max-width: 320px; font-size: 17px; line-height: 1.4; letter-spacing: -0.01em; color: rgba(255, 255, 255, 0.86); text-wrap: pretty; }
+.onboard:focus { outline: none; }
 
-.ob-next {
+.ob-top { display: flex; align-items: center; justify-content: space-between; min-height: 44px; margin: 0 -12px; }
+.ob-back, .ob-skip {
   appearance: none;
-  width: 100%;
-  height: 56px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 18px;
-  background: #fff;
-  color: #D9136F;
-  font: 700 17px/1 var(--font);
-  letter-spacing: -0.01em;
-  box-shadow: 0 5px 0 rgba(120, 0, 50, 0.32);
+  border-radius: 12px;
+  background: none;
+  color: rgba(255, 255, 255, 0.82);
+  font: 500 15px/1 var(--font);
   cursor: pointer;
-  transition: transform 0.1s ease, box-shadow 0.1s ease;
+  transition: color 0.2s ease, transform 0.15s var(--ease-out);
 }
-.ob-next:active { transform: translateY(5px); box-shadow: 0 0 0 rgba(120, 0, 50, 0.32); }
+.ob-back { display: grid; place-items: center; padding: 0; }
+.ob-back svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ob-back:hover, .ob-skip:hover { color: #fff; }
+.ob-back:active, .ob-skip:active { transform: scale(0.92); }
 
-/* The stage: a clip of the real app's cards (see-through around them), as big as the room allows. */
-.ob-stage { grid-row: 3; width: 100%; min-height: 0; }
-.ob-stage video { display: block; width: 100%; height: 100%; object-fit: contain; }
-.active .ob-stage video { animation: ob-pop 0.6s var(--spring) both; }
-@keyframes ob-pop { from { opacity: 0; transform: translateY(26px) scale(0.94); } }
+/* The clips: all in one cell, so nothing jumps. */
+.ob-stage { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; min-height: 0; margin-top: 6px; container-type: size; }
+.ob-art {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(10px) scale(0.98);
+  transition: opacity 0.25s ease, transform 0.25s ease, visibility 0s 0.25s;
+}
+.ob-art.active {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.45s ease 0.08s, transform 0.8s var(--expo) 0.08s, visibility 0s;
+}
+
+/* Each clip is a window onto the real app, artwork and all; all five are the
+   same size (390 × 587 points: scripts/make-walkthrough.mjs prints it). */
+video.ob-art {
+  width: min(100cqw, 100cqh * 390 / 587, 390px);
+  height: auto;
+  aspect-ratio: 390 / 587;
+  object-fit: cover;
+  border-radius: 28px;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22), 0 30px 70px -28px rgba(60, 0, 24, 0.7);
+  pointer-events: none;
+}
+
+/* The words: every step in one cell, so the picture never jumps. */
+.ob-copy { display: grid; margin-top: 12px; }
+.ob-page {
+  grid-area: 1 / 1;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 10px;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.18s ease, visibility 0s 0.18s;
+}
+.ob-page.active { visibility: visible; opacity: 1; transition: opacity 0.4s ease 0.06s, visibility 0s; }
+.ob-page.active > * { animation: ob-rise 0.7s var(--expo) 0.06s both; }
+.ob-page.active > .ob-body { animation-delay: 0.12s; }
+@keyframes ob-rise { from { transform: translateY(8px); } }
+.ob-title { margin: 0; max-width: 320px; font-size: 28px; font-weight: 600; line-height: 1.12; letter-spacing: -0.035em; text-wrap: balance; }
+.ob-body { max-width: 310px; font-size: 16px; line-height: 1.45; letter-spacing: -0.01em; color: rgba(255, 255, 255, 0.92); text-wrap: pretty; }
+
+.ob-foot { display: grid; gap: 22px; margin-top: 26px; }
+.ob-steps { display: flex; justify-content: center; gap: 6px; }
+.ob-steps i { width: 6px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.38); transition: width 0.5s var(--expo), background-color 0.3s ease; }
+.ob-steps i.on { width: 20px; background: #fff; }
+.onboard .ob-next { min-height: 52px; font-size: 16px; }
+@media (hover: none) { .onboard .ob-next:hover { background: #fff; } } /* a tap leaves :hover on, on iPhones */
 
 .link-btn { appearance: none; justify-self: center; border: 0; background: none; padding: 6px 10px; color: var(--white-60); font: 500 12px/1 var(--font); cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
-  .onboard, .onboard * { animation: none !important; transition: none !important; }
+  .onboard, .onboard * { animation: none !important; }
+  .ob-art, .ob-page { transform: none !important; transition-property: opacity, visibility !important; }
 }
 
 /* Voice: lowercase, like a friend texting. Party codes stay in capitals. */

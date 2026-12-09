@@ -75,6 +75,19 @@ struct LevelerTest {
     // A 440 Hz tone at 0.9 moves at most 0.052 per sample.
     check(steps < 0.08, "the level never jumps (biggest step \(String(format: "%.3f", steps)))")
 
+    // Quiet music lifted high, then the music suddenly comes at full level
+    // (the music app is no longer turned down): not even the first
+    // moment of that chunk may be clipped.
+    leveler = Leveler()
+    leveler.playsAlong = { true }
+    _ = feed(seconds: 15, level: 0.22)
+    let high = leveler.gainNow
+    var sudden = chunk(n, level: 0.9)
+    leveler.process(&sudden, now: Double(n) * 0.01)
+    n += 1
+    let clipped = stride(from: 0, to: sudden.samples.count, by: 2).filter { abs(Int(sudden.samples[$0])) >= 32767 }.count
+    check(high > 3 && clipped == 0, "a sudden loud chunk after a high gain (\(String(format: "%.1f", high))) is not clipped (\(clipped) clipped samples)")
+
     print(failures == 0 ? "\nAll passed." : "\n\(failures) FAILED.")
     exit(failures == 0 ? 0 : 1)
   }

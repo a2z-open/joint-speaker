@@ -43,6 +43,9 @@ export class Clock {
     this.samples = [];
     this.offset = null; // server ms − local performance.now() ms
     this.rtt = null;
+    this.stepping = 0; // samples in a row that say the clock stepped
+    this.steps = 0; // times it did
+    this.onStep = null; // called (soon after) when it did
   }
 
   get synced() {
@@ -61,7 +64,23 @@ export class Clock {
     const t1 = performance.now();
     const rtt = t1 - t0;
     if (!(rtt >= 0 && rtt < 5000)) return;
-    this.samples.push({ rtt, off: serverTs - (t0 + t1) / 2, at: t1 });
+    const off = serverTs - (t0 + t1) / 2;
+    this.samples.push({ rtt, off, at: t1 });
+
+    // A sample is never further from the true offset than half its round
+    // trip. Two in a row that are further than that (and a margin) from the
+    // offset in use mean the clock itself stepped: on a phone, the page clock
+    // can stand still while the phone sleeps. Every older sample is then
+    // wrong by the same step, so start over from the new ones.
+    if (this.offset !== null && Math.abs(off - this.offset) > rtt / 2 + 50) {
+      if (++this.stepping >= 2) {
+        this.stepping = 0;
+        this.samples = this.samples.slice(-2);
+        this.offset = null;
+        this.steps++;
+        if (this.onStep) setTimeout(this.onStep, 0);
+      }
+    } else this.stepping = 0;
     const cutoff = t1 - 40000;
     this.samples = this.samples.filter((s) => s.at >= cutoff).slice(-80);
 
@@ -86,11 +105,29 @@ export class Scheduler {
     this.dest = destination;
     this.nudgeMs = 0; // + means this device's speaker is late, so play earlier
     this.map = null; // AudioContext seconds − local perf seconds, at the speaker
+    this.anchorTicks = 0; // > 0 while re-measuring that after a stop (see reanchor)
     this.nextTime = null;
     this.errEma = 0;
     this.active = new Set();
     this.stats = { resyncs: 0, drops: 0, err: 0, played: 0 };
     this._mapTimer = setInterval(() => this.updateMap(), 100);
+  }
+
+  /**
+   * The audio clock stood still (this phone's sound was stopped: screen lock,
+   * a call) and runs again. Its link to the page clock moved, and for a moment
+   * after the restart the browser's latency figures are wrong, so measure the
+   * link afresh, and play nothing until the browser's own timestamp is back
+   * (a few hundred ms at most).
+   */
+  reanchor() {
+    this.map = null;
+    this.anchorTicks = 3;
+  }
+
+  /** Re-measuring after a stop (see reanchor): nothing should be queued yet. */
+  get settling() {
+    return this.anchorTicks > 0;
   }
 
   /** Tracks the relationship between the audio clock and the page clock. */
@@ -99,6 +136,7 @@ export class Scheduler {
     const lat = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
     const fallback = ctx.currentTime - performance.now() / 1000 - lat;
     let sample = fallback;
+    const was = this.mapSource;
     this.mapSource = 'fallback';
     if (typeof ctx.getOutputTimestamp === 'function') {
       const ts = ctx.getOutputTimestamp();
@@ -112,7 +150,17 @@ export class Scheduler {
         }
       }
     }
-    if (this.map === null || Math.abs(sample - this.map) > 0.08) {
+    // For the timing report: a switch between the two answers moves this
+    // phone's timing by tsGapMs, without counting as a jump if that is small.
+    if (was && was !== this.mapSource && ctx.state === 'running' && !(this.anchorTicks > 0)) {
+      this.mapSwitches = (this.mapSwitches || 0) + 1;
+    }
+    if (this.anchorTicks > 0) {
+      // Re-measuring (see reanchor): take each answer as it is, until a
+      // timestamp from the browser itself is in.
+      this.map = sample;
+      this.anchorTicks = this.mapSource === 'timestamp' ? 0 : this.anchorTicks - 1;
+    } else if (this.map === null || Math.abs(sample - this.map) > 0.08) {
       if (this.map !== null) this.mapJumps = (this.mapJumps || 0) + 1;
       this.map = sample;
     } else this.map += (sample - this.map) * 0.05;
@@ -572,7 +620,7 @@ export class LiveReceiver {
 
   noteNeed(t) {
     const s = this.scheduler;
-    if (s.ctx.state !== 'running' || !s.clock.synced) return;
+    if (s.ctx.state !== 'running' || !s.clock.synced || s.settling) return;
     const ms = (s.ctx.currentTime + SCHEDULE_MARGIN - s.serverToCtx(t)) * 1000;
     const now = performance.now();
     const last = this.needs.at(-1);
@@ -679,7 +727,7 @@ export class LiveReceiver {
   /** Queues as much sound as has arrived. */
   pump() {
     const ctx = this.ctx;
-    if (this.writeEnd === null || ctx.state !== 'running' || !this.scheduler.clock.synced) return;
+    if (this.writeEnd === null || ctx.state !== 'running' || !this.scheduler.clock.synced || this.scheduler.settling) return;
     const sr = ctx.sampleRate;
     const now = ctx.currentTime;
     while (this.blocks.length && this.blocks[0].end / sr < now) this.blocks.shift();
@@ -866,7 +914,7 @@ export class FilePlayer {
     const pb = this.playback;
     const b = this.buffer;
     const sch = this.scheduler;
-    if (!pb || !pb.playing || !b || !this.clock.synced) return;
+    if (!pb || !pb.playing || !b || !this.clock.synced || sch.settling) return;
     const sr = b.sampleRate;
     if (this.pos === null) {
       const t = Math.max(pb.offset, this.positionAt(sch.earliestServerMs()));

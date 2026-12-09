@@ -104,6 +104,14 @@ nonisolated final class PartyServer: @unchecked Sendable {
           settled.on = true
           listener.cancel()
           self.listen(ports.dropFirst(), done: done)  // that port is taken: try the next
+        } else if case .failed(let error) = state, self.listener === listener {
+          // iOS can take a listening socket away after it was running (while
+          // the app was suspended, or when the network changes under it).
+          // Then no phone could join or reconnect for the rest of the party,
+          // so listen again on the same port: every invite link names it.
+          self.log.error("Stopped listening (\(error.localizedDescription, privacy: .public)); listening again")
+          listener.cancel()
+          self.listenAgain(port, after: 1)
         }
       default:
         break
@@ -112,13 +120,35 @@ nonisolated final class PartyServer: @unchecked Sendable {
     listener.start(queue: queue)
   }
 
+  /// Listens on `port` again after the listener failed, retrying until it works.
+  /// The failed listener stays in `listener` until then, so the timers keep running.
+  private func listenAgain(_ port: UInt16, after seconds: Double) {
+    queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
+      guard let self else { return }
+      self.listen([port][...]) { [weak self] got in
+        guard let self else { return }
+        guard got != nil else { return self.listenAgain(port, after: min(seconds * 2, 10)) }
+        self.log.notice("Listening again on port \(port)")
+        self.applyAnnouncement()
+      }
+    }
+  }
+
+  /// The party code announced on the local network, if any (see announce).
+  private var announced: String?
+
   /// Announces the party code on the local network (Bonjour), so a phone
   /// that types the code into the app can find this iPhone. Nil stops it.
   func announce(room: String?) {
     queue.async {
-      self.listener?.service = room.map {
-        NWListener.Service(name: PartyFinder.serviceName(room: $0), type: PartyFinder.serviceType)
-      }
+      self.announced = room
+      self.applyAnnouncement()
+    }
+  }
+
+  private func applyAnnouncement() {
+    listener?.service = announced.map {
+      NWListener.Service(name: PartyFinder.serviceName(room: $0), type: PartyFinder.serviceType)
     }
   }
 
@@ -513,7 +543,9 @@ nonisolated final class PartyServer: @unchecked Sendable {
         for i in 2..<10 { length = length << 8 | Int(bytes[bytes.startIndex + i]) }
         offset = 10
       }
-      guard length <= Self.maxMessageBytes else { return drop(peer, code: 1009) }
+      // A 64-bit length with its top bit set comes out negative here, and a
+      // negative length would crash the slice below: refuse it like a long one.
+      guard length >= 0, length <= Self.maxMessageBytes else { return drop(peer, code: 1009) }
       let masked = b1 & 0x80 != 0
       let total = offset + (masked ? 4 : 0) + length
       guard bytes.count >= total else { return }

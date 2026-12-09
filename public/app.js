@@ -179,9 +179,10 @@ const S = {
   inviteLink: null,
   wakeLock: null,
 
-  // The "Play on this iPhone too" switch: on unless turned off. (Saved under a new
-  // name: an old fault could save it as off without anyone touching it.)
-  hostSpeak: local.get('js.hostSpeak2', true),
+  // This iPhone always plays the party's sound too while it streams. False only
+  // after it couldn't start (no microphone, a fault), until that stream ends, so
+  // one bad start doesn't retry over and over.
+  hostSpeak: true,
   hostSpeakSent: false, // what the app was last told
   hostSpeakStatus: 'off', // what the app answered: off, starting, on, mic-denied, failed
   hostSpeakDetail: '',
@@ -192,6 +193,13 @@ const S = {
 };
 local.set('js.clientId', S.clientId);
 window.__jointSpeaker = S; // handy for debugging from the console
+
+// This phone's clock stepped (it slept): measure again quickly, and drop the
+// sound that was queued at the old timing.
+S.clock.onStep = () => {
+  startPings();
+  retime();
+};
 
 // ---------------------------------------------------- Living mesh gradient
 
@@ -297,7 +305,10 @@ function setupAudio(role = S.role) {
   }
   // Hosting from the iPhone app: mix with the music app instead of interrupting it.
   const ctx = unlockAudio({ mix: inIosApp && role === 'host' });
-  ctx.addEventListener?.('statechange', () => (S.ctxChanges = (S.ctxChanges || 0) + 1));
+  ctx.addEventListener?.('statechange', () => {
+    S.ctxChanges = (S.ctxChanges || 0) + 1;
+    onAudioState(ctx.state === 'running');
+  });
   const out = ctx.createGain();
   const loudness = new Loudness(ctx);
   const analyser = ctx.createAnalyser();
@@ -323,6 +334,25 @@ function setupAudio(role = S.role) {
   S.scheduler.nudgeMs = local.get('js.nudge', 0);
   S.live = new LiveReceiver(S.scheduler);
   S.file = new FilePlayer(S.scheduler, S.clock);
+}
+
+/**
+ * This phone's sound stopped (screen locked, a call, the voice assistant, another app) or
+ * started again. Its audio clock stood still in between while every other
+ * phone played on, so sound queued before the stop would now play late, out
+ * of step and on top of the right sound. Drop it on the way out, and on the
+ * way back aim afresh at where this phone should be now.
+ */
+function onAudioState(running) {
+  if (!S.scheduler || running === S.ctxRunning) return;
+  S.ctxRunning = running;
+  S.scheduler.stopAll();
+  S.live.reset();
+  if (!running) return;
+  // Measure the audio clock's link to the page clock again. Songs and the
+  // live stream carry on by themselves once that is done (a few hundred ms).
+  S.scheduler.reanchor();
+  S.file.retime();
 }
 
 async function keepAwake() {
@@ -436,6 +466,8 @@ function sendStatus() {
           mapMs: S.scheduler.map != null && S.scheduler.mapFirst != null ? round1((S.scheduler.map - S.scheduler.mapFirst) * 1000) : null,
           mapFrom: S.scheduler.mapSource || null,
           mapJumps: S.scheduler.mapJumps || 0,
+          mapSwitches: S.scheduler.mapSwitches || 0,
+          clockSteps: S.clock.steps,
           tsGapMs: S.scheduler.tsGapMs != null ? round1(S.scheduler.tsGapMs) : null,
           clockMs: S.clock.offset != null && S.clock.offsetFirst != null ? round1(S.clock.offset - S.clock.offsetFirst) : null,
           errMs: round1(S.scheduler.stats.err || 0),
@@ -543,7 +575,9 @@ function wantedSessionType(st = S.state) {
 function syncNativeSpeaker() {
   if (!canHostSpeak) return;
   const st = S.state;
-  const want = !!(S.hostSpeak && S.role === 'host' && st && st.live.on && st.live.by === 'source');
+  const streaming = !!(S.role === 'host' && st && st.live.on && st.live.by === 'source');
+  if (!streaming) S.hostSpeak = true; // the next stream tries again
+  const want = S.hostSpeak && streaming;
   if (want === S.hostSpeakSent) return;
   S.hostSpeakSent = want;
   if (want) S.hostSpeakStatus = 'starting';
@@ -554,9 +588,8 @@ if (canHostSpeak) {
     S.hostSpeakStatus = String((info && info.status) || 'off');
     S.hostSpeakDetail = String((info && info.detail) || '');
     if (S.hostSpeakStatus === 'mic-denied' || S.hostSpeakStatus === 'failed') {
-      // It couldn't start: flip the switch back and say why. Only for now:
-      // the switch is on again the next time the app opens, so one bad start
-      // doesn't leave this iPhone playing ahead of the others for good.
+      // It couldn't start, or stopped itself: say why, and leave it off until
+      // this stream ends. The next stream tries again.
       S.hostSpeak = false;
       S.hostSpeakSent = false;
     } else if (S.hostSpeakStatus === 'off') {
@@ -775,19 +808,16 @@ function renderHost() {
   $('#stream-hint').hidden = !canStream && !rc.available;
   $('#live-unsupported').hidden = canStream || !!rc.available;
   $('#live-tip').hidden = !inIosApp || receiverOn;
-  // Experimental: this iPhone as a speaker while it streams.
+  // This iPhone always plays along while it streams; say how that is going.
   const streamingHere = inIosApp && st.live.on && st.live.by === 'source';
-  $('#host-speak-row').hidden = !(canHostSpeak && streamingHere);
-  $('#host-speak').checked = S.hostSpeak;
   const speakNote = $('#host-speak-note');
-  speakNote.hidden = !(canHostSpeak && streamingHere);
   const speakText = {
-    starting: 'Starting…',
-    on: 'This iPhone now plays along with the others. The music app’s own, too-early sound is turned right down; the volume buttons set how loud the party is here. Your normal volume comes back when you stop.',
-    'mic-denied': 'iOS only allows this with the microphone switched on: Settings → Joint Speaker → Microphone. Nothing is recorded.',
-    failed: `Couldn’t start on this iPhone. ${S.hostSpeakDetail}`.trim(),
-  }[S.hostSpeak || S.hostSpeakStatus !== 'on' ? S.hostSpeakStatus : 'off']
-    || 'Off: this iPhone plays the music directly, ahead of the others. Turn its volume down, or switch this on.';
+    starting: 'Starting to play on this iPhone too…',
+    on: 'The music app’s own, too-early sound is turned right down; the volume buttons set how loud the party is here. Your normal volume comes back when you stop.',
+    'mic-denied': 'To play in step on this iPhone too, iOS needs the microphone switched on: Settings → Joint Speaker → Microphone. Nothing is recorded. Until then, turn this iPhone’s volume down.',
+    failed: `This iPhone couldn’t play in step with the others. ${S.hostSpeakDetail} Turn its volume down; it tries again the next time you stream.`.replace(/\s+/g, ' ').trim(),
+  }[S.hostSpeakStatus] || '';
+  speakNote.hidden = !(canHostSpeak && streamingHere && speakText);
   if (speakNote.textContent !== speakText) speakNote.textContent = speakText;
 
   // Song file
@@ -857,6 +887,9 @@ function renderListener() {
   if (st.live.on) {
     big = 'Live';
     foot = st.quiet ? 'Host’s music is paused' : 'Streaming from host';
+    // A computer sharing a tab lost its connection: the stream stays on, so it
+    // carries on by itself if the host is back in a moment.
+    if (hostAway(st)) foot = 'Waiting for the host';
   } else if (st.stoppedAt && st.hostOnline && !(st.track && st.playback.playing)) {
     // The big line fits about four characters, like the party code.
     big = '—';
@@ -936,7 +969,12 @@ function hostUnreachable() {
 
 function isOnAir() {
   const st = S.state;
-  return !hostUnreachable() && !!(st && ((st.live.on && !st.quiet) || (st.playback.playing && S.file && S.file.buffer)));
+  return !hostUnreachable() && !!(st && ((st.live.on && !st.quiet && !hostAway(st)) || (st.playback.playing && S.file && S.file.buffer)));
+}
+
+/** The host's own page streams (a computer sharing a tab) but has lost its connection. */
+function hostAway(st = S.state) {
+  return !!(st && st.live.on && st.live.by === 'host' && !st.hostOnline);
 }
 
 function frame(ts) {
@@ -1376,7 +1414,9 @@ function renderSync() {
     text = 'The host’s device lines up every phone automatically: ask the host to tap Sync.';
   } else if (S.role === 'host' && hostQuiet() && canNativeEar && (hostedHere || !window.isSecureContext)) {
     // Friends' phones are on a plain Wi-Fi page and can't listen; this iPhone can, once it plays along.
-    text = 'Turn on “Play on this iPhone too” first. Then this iPhone can listen and line up every phone.';
+    text = S.hostSpeakStatus === 'starting'
+      ? 'One moment: this iPhone can listen and line up every phone as soon as it plays along with the others.'
+      : 'This iPhone can only listen while it plays along with the others, and that didn’t start (see above). Stop streaming and start again to retry, or set each phone by hand below.';
   } else if (!window.isSecureContext) {
     text = S.role === 'host'
       ? 'Auto-sync listens with a microphone, which phones only allow on a secure (https) page. Open this party on the computer that runs Joint Speaker, at localhost, and tap Sync there. Or set each phone by hand below.'
@@ -1523,7 +1563,11 @@ function onCaptured(cap, ab) {
   const packet = packLive({ seq: cap.seq++, t: cap.t, sampleRate: sr, channels: ch, pcm });
   cap.t += durMs;
 
-  if (S.ws && S.ws.readyState === 1) S.ws.send(packet);
+  // On a slow upload, skip sound rather than queue it: anything waiting
+  // longer than the party's delay arrives too late to play anywhere, and a
+  // queue that only grows would make every phone fall further behind.
+  const backlog = Math.max(500, (S.state && S.state.delay) || 1000) * 200;
+  if (S.ws && S.ws.readyState === 1 && S.ws.bufferedAmount < backlog) S.ws.send(packet);
   if (S.state && S.state.live.on) S.live.handle(packet);
 }
 
@@ -1946,19 +1990,17 @@ $('#beeps-btn').addEventListener('click', () => {
 });
 
 $('#local-toggle').addEventListener('change', (e) => setPlayLocal(e.target.checked));
-$('#host-speak').addEventListener('change', (e) => {
-  S.hostSpeak = e.target.checked;
-  local.set('js.hostSpeak2', S.hostSpeak);
-  if (!S.hostSpeak) S.hostSpeakStatus = 'off';
-  syncNativeSpeaker();
-  renderHost();
-});
 $('#loud-toggle').addEventListener('change', (e) => send({ type: 'set', loud: e.target.checked }));
 
 // Timing by hand: the same slider on the host and on phones.
 const nudgeUis = [];
 function paintNudge(v) {
   for (const ui of nudgeUis) {
+    // Auto-sync can set up to ±1500 ms (a slow Bluetooth speaker); the slider
+    // widens to fit, so touching it never throws that setting away.
+    const span = Math.max(Number(ui.input.max) || 400, Math.ceil(Math.abs(v) / 100) * 100);
+    ui.input.min = -span;
+    ui.input.max = span;
     ui.input.value = v;
     ui.val.textContent = `${v > 0 ? '+' : ''}${Math.round(v)} ms`;
     paintBar(ui.bar);

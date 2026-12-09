@@ -104,7 +104,7 @@ final class BackgroundKeeper {
     guard player == nil else { return }
     let session = AVAudioSession.sharedInstance()
     // Only choose the sound rules when nothing else in the app has (the
-    // "Play on this iPhone too" player sets its own).
+    // player that plays along while this iPhone streams sets its own).
     if session.category != .playAndRecord {
       try? session.setCategory(.playback, options: [.mixWithOthers])
     }

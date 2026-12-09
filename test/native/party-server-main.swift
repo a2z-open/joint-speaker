@@ -3,7 +3,8 @@
 // check it too.
 //
 // Build and test from the repository root:
-//   swiftc -O -parse-as-library ios/JointSpeaker/PartyServer.swift test/native/party-server-main.swift -o /tmp/party-server
+//   swiftc -O -parse-as-library -enable-bare-slash-regex ios/JointSpeaker/PartyServer.swift ios/JointSpeaker/PartyFinder.swift \
+//     ios/Shared/PartyActivity.swift test/native/party-server-main.swift -o /tmp/party-server
 //   PARTY_SERVER_BIN=/tmp/party-server npm test
 //
 // Usage: party-server <port> <folder with the web app> <path to hub.cjs>

@@ -1,11 +1,13 @@
-import ActivityKit
+#if os(iOS)
+  import ActivityKit
+#endif
 import Foundation
 
 /// The Live Activity on the host's Lock Screen and Dynamic Island: the party
 /// code, how many phones are playing, and whether the music is going out.
 /// The app starts and updates it (PartyActivityController); the Widgets
 /// extension draws it.
-nonisolated struct PartyActivityAttributes: ActivityAttributes {
+nonisolated struct PartyActivityAttributes {
   struct ContentState: Codable, Hashable, Sendable {
     var speakers: Int
     var live: Bool
@@ -27,3 +29,9 @@ nonisolated struct PartyActivityAttributes: ActivityAttributes {
 
   var room: String
 }
+
+#if os(iOS)
+  // A Live Activity only exists on iOS. The party server's Mac test build
+  // (test/native/party-server-main.swift) uses the plain type above.
+  extension PartyActivityAttributes: ActivityAttributes {}
+#endif

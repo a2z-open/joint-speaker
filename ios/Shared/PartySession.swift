@@ -45,8 +45,8 @@ nonisolated struct PartySession: Codable, Equatable, Sendable {
   }
 }
 
-/// Whether this iPhone is also playing the party's sound (the experimental
-/// "Play on this iPhone too" switch). The app sets it; the broadcast extension
+/// Whether this iPhone is also playing the party's sound (HostSpeaker, which
+/// plays along while this iPhone streams). The app sets it; the broadcast extension
 /// reads it, because iOS may then hand it the music app's sound much quieter.
 nonisolated enum HostSpeakerFlag {
   private static let key = "hostSpeakerOn"

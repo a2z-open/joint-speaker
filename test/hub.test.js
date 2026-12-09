@@ -30,8 +30,10 @@ function makeParty(t) {
       readyState: 1,
       bufferedAmount: 0,
       sent: [],
+      packets: 0, // live audio received
       send(data) {
         if (typeof data === 'string') this.sent.push(JSON.parse(data));
+        else this.packets++;
       },
       close() {},
       say(m) {
@@ -319,4 +321,37 @@ test('a silent stream counts as paused after a few seconds, and playing again cl
   assert.equal(lastState(guest).quiet, true, 'over four seconds of silence: paused');
   source.say({ type: 'level', v: 0.3 });
   assert.equal(lastState(guest).quiet, false);
+});
+
+test('a phone that has fallen further behind than the party delay is skipped, not buried in old sound', (t) => {
+  const { hub, source, phone } = makeParty(t);
+  const fresh = phone('Fresh');
+  const bursty = phone('Bursty');
+  const behind = phone('Behind');
+  // The party's delay starts under half a second, so half a second of sound
+  // (about 100 KB) is the most worth queuing for one phone.
+  bursty.bufferedAmount = 60 * 1024; // a short burst: still in time
+  behind.bufferedAmount = 300 * 1024; // over a second and a half behind
+  const packet = new ArrayBuffer(2072); // one 512-frame stereo packet
+  for (let i = 0; i < 5; i++) hub.message(source, packet, true);
+  assert.equal(fresh.packets, 5);
+  assert.equal(bursty.packets, 5);
+  assert.equal(behind.packets, 0, 'sound it could never play in time is not queued for it');
+  behind.bufferedAmount = 0; // caught up
+  hub.message(source, packet, true);
+  assert.equal(behind.packets, 1);
+});
+
+test('when the listening device reconnects during Auto-sync, the run ends at once', (t) => {
+  const { phone, wait } = makeParty(t);
+  const ear = phone('Host iPhone', { ear: true });
+  const friend = phone('Friend');
+  wait(1600);
+  assert.ok(ear.take('cal', 'run').length, 'a run started, with the host iPhone listening');
+  friend.take('cal', 'done');
+  // Its connection drops and comes back as a new one, same device.
+  phone('Host iPhone', { ear: true });
+  const done = friend.take('cal', 'done')[0];
+  assert.ok(done, 'the other phones hear the run is over, instead of staying quiet until it times out');
+  assert.equal(done.error, 'left');
 });

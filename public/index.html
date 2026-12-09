@@ -89,11 +89,7 @@
         </div>
         <div id="live-bars" class="bars" aria-hidden="true"></div>
         <p id="live-silent" class="tiny" hidden>Press play in your music app</p>
-        <p id="live-tip" class="tiny" hidden>Turn this iPhone’s volume down. Everyone else still hears it.</p>
-        <label id="host-speak-row" class="set-row" for="host-speak" hidden>
-          <span>Play on this iPhone too <small class="beta">beta</small></span>
-          <input id="host-speak" class="switch" type="checkbox" role="switch">
-        </label>
+        <p id="live-tip" class="tiny" hidden>This iPhone plays in step with the others</p>
         <p id="host-speak-note" class="tiny" hidden></p>
       </div>
     </div>
@@ -232,46 +228,55 @@
   </div>
 </div>
 
-<!-- First-run onboarding (onboarding.js): five pages, each a short clip of the real app (scripts/make-walkthrough.mjs). -->
-<div id="onboard" class="onboard" role="dialog" aria-modal="true" aria-label="How Joint Speaker works" hidden>
+<!-- First-run tutorial (onboarding.js): five short steps, each a clip of the real
+     app (made by scripts/make-walkthrough.mjs), with one line about it. -->
+<div id="onboard" class="onboard" role="dialog" aria-modal="true" aria-label="How Joint Speaker works" tabindex="-1" hidden>
+  <!-- the app's own moving artwork (app.js animates every [data-mesh]) -->
+  <div class="window" aria-hidden="true"><div class="mesh" data-mesh data-phase="4.5"></div></div>
   <div class="ob-top">
-    <div class="ob-progress" aria-hidden="true"><span></span></div>
+    <button class="ob-back" type="button" aria-label="Back">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
     <button class="ob-skip" type="button">skip</button>
   </div>
 
-  <div class="ob-pages">
-    <section class="ob-page" aria-label="1 of 5">
-      <div class="ob-stage" aria-hidden="true"><video muted playsinline loop preload="none" data-src="/walk-1.mp4"></video></div>
-      <h2 class="ob-title">every phone, one big speaker</h2>
-      <p class="ob-body">turn everyone’s phones into one loud speaker that plays in perfect sync.</p>
-    </section>
+  <div class="ob-stage" aria-hidden="true">
+    <video class="ob-art" muted playsinline loop preload="none" data-src="/walk-1.mp4"></video>
+    <video class="ob-art" muted playsinline loop preload="none" data-src="/walk-2.mp4"></video>
+    <video class="ob-art" muted playsinline loop preload="none" data-src="/walk-3.mp4"></video>
+    <video class="ob-art" muted playsinline loop preload="none" data-src="/walk-4.mp4"></video>
+    <video class="ob-art" muted playsinline loop preload="none" data-src="/walk-5.mp4"></video>
+  </div>
 
-    <section class="ob-page" aria-label="2 of 5">
-      <div class="ob-stage" aria-hidden="true"><video muted playsinline loop preload="none" data-src="/walk-2.mp4"></video></div>
+  <div class="ob-copy">
+    <section class="ob-page" aria-label="Step 1 of 5">
+      <h2 class="ob-title">every phone, one speaker</h2>
+      <p class="ob-body">play music on one phone, and every phone in the room plays it at the same moment.</p>
+    </section>
+    <section class="ob-page" aria-label="Step 2 of 5">
       <h2 class="ob-title">start a party</h2>
-      <p class="ob-body">on the phone with the music, tap start a party. you get a 4-letter code.</p>
+      <p class="ob-body">on the phone with the music, tap start&nbsp;a&nbsp;party. you get a 4-letter code.</p>
     </section>
-
-    <section class="ob-page" aria-label="3 of 5">
-      <div class="ob-stage" aria-hidden="true"><video muted playsinline loop preload="none" data-src="/walk-3.mp4"></video></div>
+    <section class="ob-page" aria-label="Step 3 of 5">
       <h2 class="ob-title">friends join in seconds</h2>
-      <p class="ob-body">they scan your code or type it in. same wi-fi, or your personal hotspot.</p>
+      <p class="ob-body">they scan your qr code, or type the code. nothing to install. same wi-fi, or your hotspot.</p>
     </section>
-
-    <section class="ob-page" aria-label="4 of 5">
-      <div class="ob-stage" aria-hidden="true"><video muted playsinline loop preload="none" data-src="/walk-4.mp4"></video></div>
+    <section class="ob-page" aria-label="Step 4 of 5">
       <h2 class="ob-title">press play</h2>
-      <p class="ob-body">tap start streaming, then start broadcast. every other phone plays right after this one.</p>
+      <p class="ob-body">tap start streaming, then start broadcast. play music in any app, and every phone plays it.</p>
     </section>
-
-    <section class="ob-page" aria-label="5 of 5">
-      <div class="ob-stage" aria-hidden="true"><video muted playsinline loop preload="none" data-src="/walk-5.mp4"></video></div>
+    <section class="ob-page" aria-label="Step 5 of 5">
       <h2 class="ob-title">perfectly in sync</h2>
-      <p class="ob-body">sounds a little off? tap sync, then auto-sync. it lines every phone up in seconds.</p>
+      <p class="ob-body">sounds a little off? tap sync, then auto&#8209;sync. this iphone lines every phone up.</p>
     </section>
   </div>
 
-  <button class="ob-next" type="button">continue</button>
+  <div class="ob-foot">
+    <div class="ob-steps" role="progressbar" aria-label="Tutorial progress" aria-valuemin="1" aria-valuemax="5" aria-valuenow="1">
+      <i></i><i></i><i></i><i></i><i></i>
+    </div>
+    <button class="ob-next pill pill-white pill-block" type="button">continue</button>
+  </div>
 </div>
 
 <template id="nudge-tpl">

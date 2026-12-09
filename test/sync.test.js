@@ -264,3 +264,35 @@ test('a live stream plays without clicks, and a timing change moves it without a
   assert.ok(moved.perSecond <= 2, 'one short crossfade, not a burst of clicks');
   await page.evaluate(() => window.rig.streamFromHost(false));
 });
+
+test('a phone whose sound stopped for a while (screen lock, a call) drops what it had queued, and plays again', { skip, timeout: 180000 }, async (t) => {
+  // The rig can't time a phone after its sound was stopped: the link that
+  // carries each phone's sound to the rig's recorder comes back from a stop
+  // with a different delay of its own (hundreds of ms, even if the phone was
+  // silent). So this checks the phone itself: nothing queued before the stop
+  // may play after it, since it would now be late and on top of the right sound.
+  const page = await room(t, { lags: [0, 0, 0], noise: 0 });
+  await page.evaluate(() => window.rig.loadSong(20));
+  const r = await page.evaluate(async () => {
+    const rig = window.rig;
+    const host = rig.phones[0];
+    host.S.ws.send(JSON.stringify({ type: 'play', offset: 0 }));
+    await rig.sleep(2500);
+    const p = rig.phones[2];
+    const queued = new Set(p.S.scheduler.active);
+    await p.S.ctx.suspend();
+    await rig.sleep(2000);
+    await p.S.ctx.resume();
+    await rig.sleep(100);
+    const stale = [...p.S.scheduler.active].filter((src) => queued.has(src)).length;
+    await rig.sleep(1000);
+    const rec = await rig.record(1500);
+    const rms = (x) => Math.sqrt(x.reduce((s, v) => s + v * v, 0) / Math.max(1, x.length));
+    host.S.ws.send(JSON.stringify({ type: 'pause' }));
+    return { queued: queued.size, stale, level: rms(rec[2]) / rms(rec[1]) };
+  });
+  t.diagnostic(`queued before the stop: ${r.queued}; still queued after: ${r.stale}; level afterwards ${r.level.toFixed(2)} of phone 1's`);
+  assert.ok(r.queued > 0, 'sound was queued when it stopped');
+  assert.equal(r.stale, 0, 'nothing queued before the stop is left to play late');
+  assert.ok(r.level > 0.7 && r.level < 1.3, `it plays the song again (level ${r.level.toFixed(2)} of phone 1's)`);
+});

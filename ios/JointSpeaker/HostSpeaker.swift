@@ -46,7 +46,12 @@ actor HostSpeaker {
   private let urlSession: URLSession
   private let log = Logger(subsystem: "JointSpeaker", category: "speaker")
   private var engine: AVAudioEngine?
-  private var observer: (any NSObjectProtocol)?
+  private var observers: [any NSObjectProtocol] = []
+  // Bringing the engine back after iOS stopped it (see recoverEngine).
+  private var engineBusy = false  // the engine is stopped on purpose for a moment (setOrdinaryVolume)
+  private var interrupted = false  // a call, Siri or an alarm has the sound right now
+  private var recoverTries = 0
+  private var nextRecoverAt = 0.0  // ServerClock.localMs() of the next try
   private var target: Target?
   private var runner: Task<Void, Never>?
   private var socket: URLSessionWebSocketTask?
@@ -170,6 +175,9 @@ actor HostSpeaker {
     clock = ServerClock()
     idleSince = nil
     calMutedUntil = nil
+    interrupted = false
+    recoverTries = 0
+    nextRecoverAt = 0
     feedback = .waiting
     feedbackPauses = 0
     silentSeconds = 0
@@ -178,8 +186,8 @@ actor HostSpeaker {
   }
 
   private func stopEngine() {
-    if let observer { NotificationCenter.default.removeObserver(observer) }
-    observer = nil
+    for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    observers = []
     engine?.stop()
     engine = nil
   }
@@ -277,7 +285,9 @@ actor HostSpeaker {
   /// so the call path stops for a moment.
   private func setOrdinaryVolume(_ value: Float?) async -> [String: Any] {
     var facts: [String: Any] = ["callVolumeBefore": SystemVolume.now]
-    guard engine != nil else { return ["error": "The speaker isn't on"] }
+    guard engine != nil, !engineBusy else { return ["error": "The speaker isn't on"] }
+    engineBusy = true  // stopped on purpose: recoverEngine must not start a second one meanwhile
+    defer { engineBusy = false }
     stopEngine()
     let session = AVAudioSession.sharedInstance()
     try? session.setCategory(.playback, options: [.mixWithOthers])
@@ -461,11 +471,20 @@ actor HostSpeaker {
     noteOutputTiming()
 
     // A call, Siri or a new audio route stops the engine: start it again.
-    observer = NotificationCenter.default.addObserver(
-      forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
-    ) { _ in
-      Task { await HostSpeaker.shared.restartEngine() }
-    }
+    let center = NotificationCenter.default
+    observers = [
+      center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in
+        Task { await HostSpeaker.shared.restartEngine() }
+      },
+      center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil) { note in
+        let began = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
+        Task { await HostSpeaker.shared.interruption(began: began) }
+      },
+      // The sound system restarted underneath the app: this engine is gone for good.
+      center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: nil) { _ in
+        Task { await HostSpeaker.shared.recoverEngine("the sound system was reset", rebuild: true) }
+      },
+    ]
   }
 
   private func restartEngine() {
@@ -474,6 +493,66 @@ actor HostSpeaker {
     if !wasRunning { try? engine.start() }
     noteOutputTiming()
     board.log("speaker: the sound system changed (engine was \(wasRunning ? "running" : "stopped"), now \(engine.isRunning ? "running" : "STOPPED")). \(DebugBoard.json(sessionFacts()))")
+    // Didn't start: rebuild it (a new route can need a new setup).
+    if !engine.isRunning { recoverEngine("it did not restart after a change") }
+  }
+
+  private func interruption(began: Bool) {
+    interrupted = began
+    board.log("speaker: interruption \(began ? "began" : "ended")")
+    if !began {
+      nextRecoverAt = 0
+      recoverEngine("the interruption ended")
+    }
+  }
+
+  /// Brings this iPhone's party sound back after iOS stopped it: a phone call,
+  /// Siri or an alarm stops the engine, and nothing else would ever start it
+  /// again, so the host would stay silent for the rest of the party. Called
+  /// when iOS says the interruption is over, and once a second while playing
+  /// (iOS doesn't always say). First a plain restart, then a fresh engine.
+  private func recoverEngine(_ why: String, rebuild: Bool = false) {
+    // Only while fully on (`runner` is set once starting is done), and never
+    // while the engine is stopped on purpose or the microphone is recording.
+    guard target != nil, runner != nil, !engineBusy, !micBusy else { return }
+    if let engine, engine.isRunning, !rebuild {
+      recoverTries = 0
+      return
+    }
+    let now = ServerClock.localMs()
+    guard rebuild || now >= nextRecoverAt else { return }
+    let session = AVAudioSession.sharedInstance()
+    var running = false
+    if let engine, !rebuild {
+      do {
+        try session.setCategory(.playAndRecord, mode: mode, options: [.mixWithOthers, .defaultToSpeaker])
+        try session.setActive(true)
+        try engine.start()
+        running = engine.isRunning
+      } catch {}
+    }
+    var failure: String?
+    if !running {
+      stopEngine()
+      do {
+        try startEngine()
+        running = engine?.isRunning ?? false
+      } catch {
+        failure = error.localizedDescription
+      }
+    }
+    if running {
+      recoverTries = 0
+      nextRecoverAt = 0
+      noteOutputTiming()
+      board.log("speaker: back on (\(why)). \(DebugBoard.json(sessionFacts()))")
+    } else {
+      recoverTries += 1
+      // While a call is still on, try now and then; otherwise soon, backing off.
+      let waitMs = interrupted ? 10_000 : min(8_000, 1_000 * pow(2, Double(recoverTries - 1)))
+      nextRecoverAt = now + waitMs
+      board.log("speaker: could not start again (\(why)): \(failure ?? "not running"). Next try in \(Int(waitMs / 1000)) s")
+    }
   }
 
   /// What iOS says about the sound path right now, for the diagnostics page.
@@ -582,7 +661,7 @@ actor HostSpeaker {
   /// path's echo cancelling off for the recording, so this iPhone's own party
   /// sound shows too. Returns JSON for the diagnostics page.
   func scan(raw: Bool, seconds: Double) async -> String {
-    guard let engine, let offset = clock.offset else { return DebugBoard.json(["error": "The speaker isn't on (turn on Play on this iPhone too while streaming)"]) }
+    guard let engine, let offset = clock.offset else { return DebugBoard.json(["error": "The speaker isn't on (it plays along while this iPhone streams)"]) }
     guard !micBusy else { return DebugBoard.json(["error": "The microphone is busy (Auto-sync?)"]) }
     micBusy = true
     defer { micBusy = false }
@@ -661,10 +740,13 @@ actor HostSpeaker {
   private func keepConnected(to target: Target) async {
     var failures = 0
     while self.target == target, !Task.isCancelled {
+      let began = ServerClock.localMs()
       let ended = await connect(to: target)
       buffer.reset()
       if ended || self.target != target || Task.isCancelled { break }
-      failures += 1
+      // A connection that held for a while was a good one: the next wait is
+      // short again, instead of 6 s of silence after every later drop.
+      failures = ServerClock.localMs() - began > 30_000 ? 1 : failures + 1
       do {
         try await Task.sleep(for: .seconds(min(1.5 * Double(failures), 6)))
       } catch {
@@ -941,6 +1023,8 @@ actor HostSpeaker {
         }
         return
       }
+      // iOS stopped the engine (a call, Siri, an alarm) and didn't say it may play again.
+      if engine?.isRunning != true { recoverEngine("it was not running") }
       let input = buffer.takeInput()
       watchTheStream(input)
       let stats = buffer.stats()

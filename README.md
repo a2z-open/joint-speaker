@@ -23,7 +23,7 @@ The iPhone app is the whole party in one phone. It carries its own server, so it
 2. Open **Joint Speaker** and tap **Start a party**. Friends scan the QR code with their camera and tap **Join**; they install nothing. The first time, iOS asks to let the app find devices on the local network: allow it, or friends can't connect.
 3. On **Stream**, tap **Start streaming**, then **Start Broadcast** in the iOS sheet.
 4. Open any music app and press play. Every phone plays it a split second later, together.
-5. The host iPhone plays in step as well: **Play on this iPhone too** is on unless you turn it off (see below). With it off, turn the host iPhone's own volume down: it plays the music immediately, so it would sound like an echo of everyone else.
+5. The host iPhone plays in step as well, by itself (see below). If that can't start, the host page says why; then turn the host iPhone's own volume down, because it plays the music immediately and would sound like an echo of everyone else.
 6. Keep the phones next to the host iPhone for the first few seconds. When a new phone starts playing, the host iPhone lines it up by itself: every phone plays a short sound in turn and the host iPhone listens. To do it again at any time, tap **Sync**, then **Auto-sync**.
 
 To stop, tap **Stop** in Joint Speaker, or the red pill at the top of the screen.
@@ -32,7 +32,7 @@ iOS shows a red recording pill while streaming; that's how it marks any app capt
 
 Keep Joint Speaker open in the background (don't swipe it away): the party runs inside it. Install it with [the steps below](#install-the-iphone-app).
 
-**Experimental: the streaming iPhone as a speaker too.** While streaming, the host page shows a **Play on this iPhone too** switch, which starts on. The app then plays the party's sound on this iPhone in step with the others, through the sound path iOS uses for calls. That path has a volume of its own, so the app does two things to the music app's own, too-early sound: it turns the iPhone's ordinary volume down to its last step (the broadcast still receives the music at full level), and iOS turns other apps down further while a call path runs. The volume buttons then set how loud the party is on this iPhone, and the ordinary volume comes back when streaming stops. iOS asks for the microphone, because the call path needs it; nothing is recorded or sent. All of this relies on iOS behaviour Apple doesn't document, so try it before a party. The app watches for the two ways it could go wrong, a silent stream and an echo that keeps building, and stops playing along by itself if it sees one. Music through the call path sounds thinner than normal playback. A **Song** file (below) is the sure way to have the host iPhone in step: it never depends on this.
+**Experimental: the streaming iPhone as a speaker too.** While streaming, the app always plays the party's sound on this iPhone too, in step with the others, through the sound path iOS uses for calls. That path has a volume of its own, so the app does two things to the music app's own, too-early sound: it turns the iPhone's ordinary volume down to its last step (the broadcast still receives the music at full level), and iOS turns other apps down further while a call path runs. The volume buttons then set how loud the party is on this iPhone, and the ordinary volume comes back when streaming stops. iOS asks for the microphone, because the call path needs it; nothing is recorded or sent. All of this relies on iOS behaviour Apple doesn't document, so try it before a party. The app watches for the two ways it could go wrong, a silent stream and an echo that keeps building, and stops playing along by itself if it sees one. It tries again the next time you start streaming. Music through the call path sounds thinner than normal playback. A **Song** file (below) is the sure way to have the host iPhone in step: it never depends on this.
 
 ## Two ways to play music
 
@@ -64,7 +64,7 @@ Every phone's speaker takes a slightly different time to turn a sample into soun
 Run it again when a phone joins, or when a phone switches to or from a Bluetooth speaker. Each phone remembers its setting.
 
 - **By itself.** A device that can listen at any moment (the iPhone app, while it streams and plays along) lines up each new phone a few seconds after it starts playing, once per phone per party. A phone that isn't heard gets two tries.
-- **Which device listens?** The host's. The iPhone app listens itself: while it streams with **Play on this iPhone too** on, and whenever it isn't streaming. A Mac host can always listen. Friends' phones in a browser can only listen on a secure (`https://`) page, which means only with the server [online](#put-the-server-online).
+- **Which device listens?** The host's. The iPhone app listens itself: while it streams and plays along, and whenever it isn't streaming. A Mac host can always listen. Friends' phones in a browser can only listen on a secure (`https://`) page, which means only with the server [online](#put-the-server-online).
 - **Distance counts.** Sound travels about 1 metre in 3 ms, so keep the phones within arm's reach of the listening device while it measures.
 - **The phone that listens** is the reference: the others line up with its speaker. If that phone itself sounds a touch off afterwards, set it by hand.
 - **By hand:** **Sync** also has **Play test clicks** (on the host) and a **Timing** slider on every phone. Slide right if that phone sounds late.
@@ -100,7 +100,8 @@ It's one switch for the whole party — turning it on or off on the host applies
 The iPhone app's server, player and measuring code are tested on the Mac as well. Each file in `test/native/` starts with the command that runs it. The app's built-in server runs the same virtual-room tests:
 
 ```
-swiftc -O -parse-as-library ios/JointSpeaker/PartyServer.swift test/native/party-server-main.swift -o /tmp/party-server
+swiftc -O -parse-as-library -enable-bare-slash-regex ios/JointSpeaker/PartyServer.swift ios/JointSpeaker/PartyFinder.swift \
+  ios/Shared/PartyActivity.swift test/native/party-server-main.swift -o /tmp/party-server
 PARTY_SERVER_BIN=/tmp/party-server npm test
 ```
 
@@ -170,7 +171,7 @@ The iOS Simulator runs the app, and its built-in server, but can't broadcast, so
 | `public/index.html`, `public/styles.css` | The interface |
 | `render.yaml` | One-click deploy on Render |
 | `ios/Config.xcconfig` | The iPhone app's two settings: your ID prefix and server |
-| `ios/JointSpeaker/` | The iPhone app: the party page, plus the button that starts a broadcast. `PartyServer.swift` is its built-in server (running `hub.cjs`). `HostSpeaker.swift` and `SpeakerBuffer.swift` are the experimental "Play on this iPhone too" player, `SystemVolume.swift` changes the volume for it, and `SyncEar.swift` is its Auto-sync listening |
+| `ios/JointSpeaker/` | The iPhone app: the party page, plus the button that starts a broadcast. `PartyServer.swift` is its built-in server (running `hub.cjs`). `HostSpeaker.swift` and `SpeakerBuffer.swift` are the experimental player that plays the party on the streaming iPhone too, `SystemVolume.swift` changes the volume for it, and `SyncEar.swift` is its Auto-sync listening |
 | `ios/Broadcast/` | The broadcast extension: turns the iPhone's sound into live packets and streams them |
 | `test/device/` | Measuring a real party from a Mac during development: `measure.sh` runs it, `session.mjs` is the session, `ear.mjs` and `mic-record.swift` are the Mac's listening |
 | `ios/Shared/` | The party details and the clock code the app and extension share |

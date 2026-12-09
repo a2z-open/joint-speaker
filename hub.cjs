@@ -61,6 +61,13 @@ function createHub(env) {
   const SEEK_LEAD_MS = 700;
   const PAUSE_LEAD_MS = 250;
   const MAX_CLIENT_BACKLOG = 1 << 20; // skip live packets for phones that can't keep up
+  // How much live sound may wait to go out to one phone. Sound queued behind
+  // more than the party's delay can't play in time there anyway; sending it
+  // only holds back the fresh sound and the clock replies queued after it, and
+  // the late arrivals would make that phone ask for a longer delay for
+  // everyone. Never less than half a second's worth, as sound comes in bursts.
+  const LIVE_BACKLOG_MIN_MS = 500;
+  const LIVE_BYTES_PER_MS = 200; // 16-bit stereo at 48 kHz, with packet headers
   // While an iPhone streams, every phone plays its sound a set time after it
   // was captured: the party's delay. The host iPhone plays that same delayed
   // sound too (the music app's own, early sound is turned right down there), so a
@@ -273,6 +280,11 @@ function createHub(env) {
     return room.live.on && isFast(room.live.by) ? room.fastDelay : room.delay;
   }
 
+  /** Bytes of live sound worth queuing for one phone (see LIVE_BACKLOG_MIN_MS). */
+  function liveBacklog(room) {
+    return Math.min(MAX_CLIENT_BACKLOG, Math.max(LIVE_BACKLOG_MIN_MS, liveDelay(room)) * LIVE_BYTES_PER_MS);
+  }
+
   /** The delay a plan gives at server time T. The phones use the same formula (public/audio.js planAt). */
   function planValue(points, T) {
     if (T <= points[0].at) return points[0].v;
@@ -329,8 +341,9 @@ function createHub(env) {
       onPacket: (packet) => {
         if (!(room.live.on && room.live.by === 'receiver')) return;
         // Every phone plays it — the host's too, since nobody hears the music app directly.
+        const backlog = liveBacklog(room);
         for (const c of everyone(room)) {
-          if (c.readyState === 1 && c.bufferedAmount < MAX_CLIENT_BACKLOG) c.send(packet, { binary: true });
+          if (c.readyState === 1 && c.bufferedAmount < backlog) c.send(packet, { binary: true });
         }
       },
       onPlaying: (playing) => {
@@ -724,6 +737,20 @@ function createHub(env) {
 
   // ---------------------------------------------------------------- WebSocket
 
+  /**
+   * A device came back on a new connection: close its old one now. Its
+   * room is cleared first, so closing it doesn't count as leaving; but if it
+   * was listening for Auto-sync, that run can't finish, so it ends here
+   * instead of keeping every phone quiet until it times out.
+   */
+  function retire(room, old) {
+    old.info.room = null;
+    if (room.cal && room.cal.ear === old) endCal(room, { error: 'left' });
+    try {
+      old.close(4000, 'replaced');
+    } catch {}
+  }
+
   function handleHello(ws, m) {
     ws.info.name = String(m.name || 'Phone').slice(0, 24);
     ws.info.id = String(m.clientId || env.uuid()).slice(0, 64);
@@ -735,11 +762,7 @@ function createHub(env) {
         send(ws, { type: 'error', code: 'no-room', message: 'That party has ended' });
         return;
       }
-      if (room.source && room.source !== ws) {
-        const old = room.source;
-        old.info.room = null;
-        try { old.close(4000, 'replaced'); } catch {}
-      }
+      if (room.source && room.source !== ws) retire(room, room.source);
       room.source = ws;
       ws.info.role = 'source';
     } else if (m.role === 'host') {
@@ -751,12 +774,8 @@ function createHub(env) {
         }
         room = createRoom();
       }
-      if (room.host && room.host !== ws) {
-        // Same host reconnecting from a new socket: retire the old one.
-        const old = room.host;
-        old.info.room = null;
-        try { old.close(4000, 'replaced'); } catch {}
-      }
+      // Same host reconnecting from a new socket: retire the old one.
+      if (room.host && room.host !== ws) retire(room, room.host);
       room.host = ws;
       ws.info.role = 'host';
     } else {
@@ -769,8 +788,7 @@ function createHub(env) {
       for (const other of room.clients) {
         if (other.info.id === ws.info.id && other !== ws) {
           room.clients.delete(other);
-          other.info.room = null;
-          try { other.close(4000, 'replaced'); } catch {}
+          retire(room, other);
         }
       }
       const speakers = room.clients.size + (room.host ? 1 : 0);
@@ -858,8 +876,9 @@ function createHub(env) {
       if (!room || !room.live.on) return;
       const streamer = room.live.by === 'source' ? room.source : room.host;
       if (ws !== streamer) return;
+      const backlog = liveBacklog(room);
       for (const c of room.clients) {
-        if (c.readyState === 1 && c.bufferedAmount < MAX_CLIENT_BACKLOG) c.send(data, { binary: true });
+        if (c.readyState === 1 && c.bufferedAmount < backlog) c.send(data, { binary: true });
       }
       return;
     }

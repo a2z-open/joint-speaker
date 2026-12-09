@@ -2,6 +2,12 @@ import SwiftUI
 
 @main
 struct JointSpeakerApp: App {
+  init() {
+    // Nothing plays along yet. A run that was closed while playing along
+    // left this on, and the broadcast would boost the music for every guest.
+    HostSpeakerFlag.isOn = false
+  }
+
   var body: some Scene {
     WindowGroup {
       RootView()
