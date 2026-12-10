@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Help · Joint Speaker</title>
+<meta name="description" content="How to use Joint Speaker, fixes for common problems, and how to reach us.">
+<!-- The support page, for the App Store's support URL. Like privacy.html: one
+     file with its own styles and only relative paths. Published at
+     https://joint-speaker.vercel.app/support together with the privacy policy. -->
+<style>
+  @font-face {
+    font-family: 'Inter';
+    src: url('InterVariable.woff2') format('woff2');
+    font-weight: 100 900;
+    font-display: swap;
+  }
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  html { background: linear-gradient(160deg, #C41C66, #8E0E4A) fixed; min-height: 100%; }
+  body {
+    margin: 0;
+    padding: max(48px, env(safe-area-inset-top)) 24px max(56px, env(safe-area-inset-bottom));
+    color: rgba(255, 255, 255, 0.92);
+    font: 400 16px/1.6 'Inter', -apple-system, system-ui, sans-serif;
+    letter-spacing: -0.02em;
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+  }
+  main { max-width: 640px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; color: #fff; font-size: 34px; font-weight: 500; line-height: 1.15; letter-spacing: -0.03em; }
+  h2 { margin: 36px 0 8px; color: #fff; font-size: 20px; font-weight: 500; line-height: 1.3; letter-spacing: -0.03em; }
+  h3 { margin: 22px 0 4px; color: #fff; font-size: 16px; font-weight: 500; line-height: 1.4; letter-spacing: -0.02em; }
+  p, ul, ol { margin: 0 0 14px; }
+  ul, ol { padding-left: 22px; }
+  li { margin-bottom: 8px; }
+  li::marker { color: rgba(255, 255, 255, 0.7); }
+  strong { color: #fff; font-weight: 500; }
+  a { color: #fff; text-underline-offset: 3px; }
+  .date { color: rgba(255, 255, 255, 0.7); font-size: 14px; }
+  .short {
+    margin: 28px 0 0;
+    padding: 18px 20px;
+    border-radius: 18px;
+    background: rgba(20, 0, 10, 0.28);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+    color: #fff;
+  }
+  .short p:last-child { margin-bottom: 0; }
+  .links { margin-top: 40px; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Help</h1>
+  <p class="date">Joint Speaker support</p>
+
+  <div class="short">
+    <p><strong>Need a hand?</strong> Email <a href="mailto:jointspeaker@gmail.com">jointspeaker@gmail.com</a>. Tell us which phones you use and what you see on the screen, and we’ll help you get the party going.</p>
+  </div>
+
+  <h2>How it works</h2>
+  <ol>
+    <li><strong>Start a party.</strong> On the iPhone with the music, open Joint Speaker and tap Start a party. You get a 4-letter code and a QR code.</li>
+    <li><strong>Friends join.</strong> They scan your QR code, or type the code. They don’t need to install anything.</li>
+    <li><strong>Press play.</strong> Tap Start streaming, then Start Broadcast. Play music in any app, and every phone plays it. To play a song file instead, use the Song tab.</li>
+    <li><strong>Get in sync.</strong> If it sounds a little off, tap Sync, then Auto-sync. The host iPhone listens for a few seconds and lines every phone up.</li>
+  </ol>
+
+  <h2>What you need</h2>
+  <ul>
+    <li>To host: an iPhone with iOS 17 or later, and Joint Speaker.</li>
+    <li>To join: any phone, tablet or computer with a web browser.</li>
+    <li>All of them on the same Wi-Fi, or on the host iPhone’s Personal Hotspot.</li>
+  </ul>
+
+  <h2>Fixes for common problems</h2>
+
+  <h3>A phone can’t join</h3>
+  <p>Put it on the host’s Wi-Fi or Personal Hotspot, not on mobile data. Check the code, or scan the QR code instead. Some public and office Wi-Fi networks stop phones from reaching each other. If that happens, use the host iPhone’s Personal Hotspot.</p>
+
+  <h3>A phone joined, but it plays nothing</h3>
+  <p>Tap anywhere on its screen to turn its sound on. Turn its volume up, and keep the page open with the screen on.</p>
+
+  <h3>The host iPhone says “Press play in your music app”</h3>
+  <p>The party is waiting for sound. Play music in any app. If it then says “No sound yet”, turn the iPhone’s volume up one step.</p>
+
+  <h3>Streaming stopped</h3>
+  <p>Streaming stops when the iPhone’s screen broadcast ends. Tap Start streaming to go live again.</p>
+
+  <h3>The host iPhone doesn’t play along</h3>
+  <p>To play in step with the other phones, the host iPhone needs the microphone switched on. Go to Settings → Joint Speaker → Microphone. Nothing is recorded. Until then, turn the host iPhone’s volume down so you don’t hear an echo.</p>
+
+  <h3>Auto-sync couldn’t hear a phone</h3>
+  <p>Turn that phone up, bring it closer to the host iPhone, and tap Auto-sync again.</p>
+
+  <h3>A song file won’t play</h3>
+  <p>Use an MP3 file of up to 80 MB.</p>
+
+  <h2>Contact</h2>
+  <p>Email <a href="mailto:jointspeaker@gmail.com">jointspeaker@gmail.com</a>.</p>
+
+  <p class="links"><a href="privacy.html">Privacy policy</a></p>
+</main>
+</body>
+</html>

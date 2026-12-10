@@ -241,6 +241,11 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async
     -> WKNavigationActionPolicy
   {
+    // Email links (the privacy policy's contact) open the Mail app.
+    if let url = navigationAction.request.url, url.scheme == "mailto" {
+      await UIApplication.shared.open(url)
+      return .cancel
+    }
     // Stay on the party server (or a party found by its code); anything else
     // opens in the web browser.
     guard let url = navigationAction.request.url, let host = url.host, host != server.host, !partyHosts.contains(host),

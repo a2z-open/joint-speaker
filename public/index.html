@@ -47,7 +47,10 @@
 
     <p id="wifi-hint" class="panel-foot">Use the same Wi-Fi as the host, or the host’s hotspot</p>
     <p id="chrome-hint" class="panel-foot panel-foot-sub" hidden>Hosting from a computer? This browser can only play song files, because it can’t share a tab’s sound. Friends can join from any browser.</p>
-    <button id="onboard-btn" class="link-btn" type="button" hidden>how it works</button>
+    <div class="home-links">
+      <button id="onboard-btn" class="link-btn" type="button" hidden>how it works</button>
+      <button id="privacy-btn" class="link-btn" type="button">privacy</button>
+    </div>
   </form>
 </main>
 
@@ -190,6 +193,15 @@
       </div>
     </div>
     <button id="settings-close" class="pill pill-white pill-block" type="button">Done</button>
+  </div>
+</div>
+
+<!-- The privacy policy (privacy.html), loaded the first time it opens. -->
+<div id="privacy" class="overlay" hidden>
+  <div class="panel sheet privacy-sheet" role="dialog" aria-modal="true" aria-labelledby="privacy-title">
+    <p id="privacy-title" class="panel-title">Privacy</p>
+    <iframe id="privacy-frame" title="Privacy policy"></iframe>
+    <button id="privacy-close" class="pill pill-white pill-block" type="button">Done</button>
   </div>
 </div>
 

@@ -1900,6 +1900,26 @@ function closeSheet() {
   $('#settings').hidden = true;
   if (sheetReturnFocus && sheetReturnFocus.focus) sheetReturnFocus.focus();
 }
+// The privacy policy, in a sheet like the settings.
+let privacyReturnFocus = null;
+function openPrivacy() {
+  privacyReturnFocus = document.activeElement;
+  const frame = $('#privacy-frame');
+  if (!frame.src) frame.src = '/privacy.html';
+  $('#privacy').hidden = false;
+  $('#privacy-close').focus();
+}
+function closePrivacy() {
+  if ($('#privacy').hidden) return;
+  $('#privacy').hidden = true;
+  if (privacyReturnFocus && privacyReturnFocus.focus) privacyReturnFocus.focus();
+}
+$('#privacy-btn').addEventListener('click', openPrivacy);
+$('#privacy-close').addEventListener('click', closePrivacy);
+$('#privacy').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) closePrivacy();
+});
+
 $('#settings-btn').addEventListener('click', openSheet);
 $('#settings-close').addEventListener('click', closeSheet);
 $('#settings').addEventListener('click', (e) => {
@@ -2093,6 +2113,7 @@ document.addEventListener('keydown', (e) => {
     closeBigQr();
     closeSheet();
     closeSync();
+    closePrivacy();
   }
 });
 

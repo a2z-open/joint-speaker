@@ -777,6 +777,10 @@ video.ob-art {
 .onboard .ob-next { min-height: 54px; font-size: 17px; }
 @media (hover: none) { .onboard .ob-next:hover { background: #fff; } } /* a tap leaves :hover on, on iPhones */
 
+.home-links { display: flex; justify-content: center; flex-wrap: wrap; margin: -4px 0 -8px; }
+.privacy-sheet { width: min(100%, 520px); height: min(100%, 760px); grid-template-rows: auto minmax(0, 1fr) auto; text-align: left; }
+.privacy-sheet .panel-title { text-align: center; }
+.privacy-sheet iframe { width: 100%; height: 100%; border: 0; border-radius: 14px; background: transparent; color-scheme: light; }
 .link-btn { appearance: none; justify-self: center; min-height: 44px; border: 0; background: none; padding: 0 14px; color: var(--white-60); font: 500 var(--t-small)/1 var(--font); cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
