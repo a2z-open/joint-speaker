@@ -149,6 +149,14 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
         PartyActivityController.shared.start(room: room)
         // Phones that type the code into the app find this iPhone by it.
         LocalParty.announce(room: server.host == "localhost" ? room : nil)
+        // That only works with the Local Network permission on: say so if it's off.
+        if server.host == "localhost" {
+          Task {
+            guard await !PartyFinder.localNetworkAllowed() else { return }
+            DebugBoard.shared.log("app -> page: local network permission is off")
+            tellPage("onNotice", ["text": "Friends can’t find this party by its code: Local Network is off for Joint Speaker. Turn it on in Settings › Privacy & Security › Local Network."])
+          }
+        }
       } else {
         LocalParty.announce(room: nil)
         PartySession.clear()
@@ -168,9 +176,18 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
         var answer: [String: Any] = [:]
         if await LocalParty.status(room: room) != nil {
           answer["local"] = true
-        } else if let found = await PartyFinder.find(room: room), let host = found.host {
-          partyHosts.insert(host)
-          answer["url"] = found.absoluteString
+        } else {
+          switch await PartyFinder.find(room: room) {
+          case .found(let found):
+            if let host = found.host {
+              partyHosts.insert(host)
+              answer["url"] = found.absoluteString
+            }
+          case .noPermission:
+            answer["denied"] = true
+          case .notFound:
+            break
+          }
         }
         DebugBoard.shared.log("app -> page: found \(room) \(answer)")
         tellPage("onFound", answer)

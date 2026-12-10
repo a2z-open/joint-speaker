@@ -355,3 +355,48 @@ test('when the listening device reconnects during Auto-sync, the run ends at onc
   assert.ok(done, 'the other phones hear the run is over, instead of staying quiet until it times out');
   assert.equal(done.error, 'left');
 });
+
+test('a party takes a code the iPhone app offers, and gets it back once that party is over', () => {
+  let ids = 0;
+  const hub = createHub({
+    now: () => 1_000_000,
+    randomInt: (n) => ids++ % n,
+    randomHex: (bytes) => (ids++).toString(16).padStart(bytes * 2, '0'),
+    uuid: () => `id-${ids++}`,
+    log: () => {},
+    timingLog: false,
+    receiver: null,
+    limits: {},
+    // Codes that say where the iPhone is on its Wi-Fi (PartyFinder.swift); bad ones are skipped.
+    addressCodes: () => 'NOPE1,IOIO,QRST,UVWX',
+  });
+  const host = () => {
+    const ws = {
+      readyState: 1,
+      bufferedAmount: 0,
+      sent: [],
+      send(data) {
+        if (typeof data === 'string') this.sent.push(JSON.parse(data));
+      },
+      close() {},
+    };
+    hub.connect(ws, '10.0.0.1');
+    hub.message(ws, JSON.stringify({ type: 'hello', role: 'host', name: 'Host page' }), false);
+    ws.room = ws.sent.find((m) => m.type === 'welcome').room;
+    return ws;
+  };
+  const first = host();
+  const second = host();
+  assert.equal(first.room, 'QRST');
+  assert.equal(second.room, 'UVWX');
+  const third = host();
+  assert.match(third.room, /^[A-HJ-NP-Z]{4}$/);
+  assert.ok(!['QRST', 'UVWX'].includes(third.room), 'both offered codes are in use: a random one');
+  hub.disconnect(first); // that party is over: nobody is in it
+  assert.equal(host().room, 'QRST', 'the offered code is free again');
+});
+
+test('without codes from the app, a party code is random as before', (t) => {
+  const { room } = makeParty(t);
+  assert.match(room, /^[A-HJ-NP-Z]{4}$/);
+});

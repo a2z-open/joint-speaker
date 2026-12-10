@@ -200,12 +200,15 @@ nonisolated final class PartyServer: @unchecked Sendable {
       (0..<max(1, bytes)).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
     }
     let uuid: @convention(block) () -> String = { UUID().uuidString.lowercased() }
+    // Party codes that say where this iPhone is on its Wi-Fi (PartyFinder).
+    let addressCodes: @convention(block) () -> String = { PartyFinder.addressCodes().joined(separator: ",") }
     let logLine: @convention(block) (JSValue) -> Void = { [log] line in
       log.info("\(line.toString() ?? "", privacy: .public)")
     }
     for (name, block): (String, Any) in [
       ("send", send), ("sendBinary", sendBinary), ("close", close), ("buffered", buffered), ("ping", ping),
       ("now", now), ("randomInt", randomInt), ("randomHex", randomHex), ("uuid", uuid), ("log", logLine),
+      ("addressCodes", addressCodes),
     ] {
       native.setObject(block, forKeyedSubscript: name as NSString)
     }
@@ -233,6 +236,7 @@ nonisolated final class PartyServer: @unchecked Sendable {
       """
       var __hub = module.exports.createHub({
         now: __native.now, randomInt: __native.randomInt, randomHex: __native.randomHex, uuid: __native.uuid,
+        addressCodes: __native.addressCodes,
         log: function () { __native.log(Array.prototype.join.call(arguments, ' ')); },
         limits: { maxRooms: 8, roomsPerIpPerHour: 1000, maxTotalUploadBytes: 160 * 1024 * 1024 },
         build: "\(Self.webBuild(files.web))",
@@ -444,6 +448,11 @@ nonisolated final class PartyServer: @unchecked Sendable {
       respondJSON(peer, 200, ["lan": Self.lanAddresses().map { "http://\($0):\(port)" }, "port": Int(port)])
     case "/healthz":
       respondJSON(peer, 200, ["ok": true])
+    case "/api/room":
+      // A phone that typed a party code asks whether that party is here (PartyFinder).
+      let code = query("code").uppercased()
+      let here = code.count == 4 && (bridge?.invokeMethod("status", withArguments: [code])?.toString() ?? "null") != "null"
+      respondJSON(peer, 200, ["room": here ? code : NSNull()])
     case "/debug" where debugInfo != nil:
       let hub = bridge?.invokeMethod("debug", withArguments: [])?.toString() ?? "[]"
       let seen = visitors.sorted { $0.value.at > $1.value.at }.map {

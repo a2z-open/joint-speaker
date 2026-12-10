@@ -138,6 +138,19 @@ function createHub(env) {
   const rooms = new Map();
 
   function makeCode() {
+    // The iPhone app offers codes that say where it is on its Wi-Fi, so a
+    // phone that types one finds it even on Wi-Fi that hides announcements
+    // (PartyFinder.swift). A party nobody is in any more gives its code up.
+    const offered = env.addressCodes
+      ? String(env.addressCodes() || '').split(',').filter((c) => /^[A-HJ-NP-Z]{4}$/.test(c))
+      : [];
+    const free = offered.find((c) => !rooms.has(c));
+    if (free) return free;
+    const abandoned = offered.find((c) => isEmpty(rooms.get(c)));
+    if (abandoned) {
+      deleteRoom(abandoned, rooms.get(abandoned));
+      return abandoned;
+    }
     const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
     let code;
     do {

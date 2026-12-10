@@ -91,6 +91,8 @@ const canNativeEar = inIosApp && Number(window.JointSpeakerNative.version) >= 3;
 // Every iPhone app runs its own party server, so a code typed into the app is
 // looked up on the network first: the host's iPhone announces it.
 const canFindParty = inIosApp && Number(window.JointSpeakerNative.version) >= 4 && location.hostname === 'localhost';
+// A note from the app itself, such as the Local Network permission being off.
+if (inIosApp) window.JointSpeakerNative.onNotice = (note) => toast(String((note && note.text) || ''), 10000);
 // Joined a party on another iPhone's server: leaving goes back to this one.
 const appHome = inIosApp && location.hostname !== 'localhost' ? window.JointSpeakerNative.home : null;
 // The party server is this iPhone app itself (no computer, no internet).
@@ -1847,10 +1849,15 @@ function findParty(code) {
     done();
     if (found && found.local) {
       startSession('listener', code);
+    } else if (found && found.denied) {
+      toast(
+        'Joint Speaker can’t look for parties: Local Network is off for it. Turn it on in Settings › Privacy & Security › Local Network, then try again. Or scan the host’s QR code with the Camera.',
+        10000,
+      );
     } else {
       toast(
-        `No party ${code} found nearby. Join the host’s Wi-Fi or their Personal Hotspot (not mobile data), check the code, and try again. Or scan the host’s QR code with the Camera.`,
-        9000,
+        `No party ${code} found nearby. Check the code, and be on the host’s Wi-Fi or Personal Hotspot (not mobile data). Some Wi-Fi networks hide parties: then scan the host’s QR code with the Camera.`,
+        10000,
       );
     }
   };

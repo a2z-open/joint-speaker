@@ -67,6 +67,17 @@ enum LocalParty {
             case "loud":
               // Hold this iPhone's Loud mode: ?on=1 or ?on=0; ?on=party follows the party again.
               done(await HostSpeaker.shared.debugLoud(query["on"] == "party" ? nil : query["on"] != "0"))
+            case "find":
+              // Look for a party by its code, as typing it into the app does: ?room=ABCD.
+              let room = String((query["room"] ?? "").uppercased().filter(\.isLetter).prefix(4))
+              let direct = await PartyFinder.findDirect(room: room)
+              let answer: String
+              switch await PartyFinder.find(room: room) {
+              case .found(let url): answer = "\"found \(url.absoluteString)\""
+              case .notFound: answer = "\"not found\""
+              case .noPermission: answer = "\"no permission\""
+              }
+              done("{\"room\":\"\(room)\",\"answer\":\(answer),\"byCode\":\"\(direct?.absoluteString ?? "nothing")\"}")
             default:
               done("{\"error\":\"unknown\"}")
             }
