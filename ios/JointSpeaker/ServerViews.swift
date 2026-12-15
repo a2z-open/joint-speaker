@@ -12,15 +12,15 @@ struct ServerSetupView: View {
   private var url: URL? { ServerAddress.parse(address) }
 
   var body: some View {
-    GlassCard {
+    StageCard {
       Text("Joint Speaker")
-        .font(.custom("InterVariable-Medium", size: 26))
+        .ui(.title2, bold: true)
       Text("Server address")
-        .font(.custom("InterVariable", size: 15, relativeTo: .subheadline))
-        .foregroundStyle(.white.opacity(0.65))
+        .ui(.callout)
+        .foregroundStyle(Stage.text2)
 
       TextField("192.168.1.20:3000", text: $address)
-        .font(.custom("InterVariable", size: 17, relativeTo: .body))
+        .ui(.callout)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .keyboardType(.URL)
@@ -28,17 +28,17 @@ struct ServerSetupView: View {
         .focused($focused)
         .onSubmit(connect)
         .padding(.horizontal, 16)
-        .frame(height: 50)
-        .background(.white.opacity(0.12), in: .rect(cornerRadius: 14))
+        .frame(height: 52)
+        .background(Stage.fill, in: .capsule)
         .padding(.top, 8)
 
-      PillButton(title: "Connect", style: .white, action: connect)
+      PillButton(title: "Connect", style: .primary, action: connect)
         .disabled(url == nil)
         .opacity(url == nil ? 0.5 : 1)
 
       Text("The address the server prints when it starts, or your online server")
-        .font(.custom("InterVariable", size: 13, relativeTo: .footnote))
-        .foregroundStyle(.white.opacity(0.5))
+        .ui(.footnote)
+        .foregroundStyle(Stage.text3)
         .multilineTextAlignment(.center)
     }
     .onAppear { focused = address.isEmpty }
@@ -57,15 +57,15 @@ struct StartFailedView: View {
   let retry: () -> Void
 
   var body: some View {
-    GlassCard {
+    StageCard {
       Text("Couldn’t start the party")
-        .font(.custom("InterVariable-Medium", size: 22))
+        .ui(.title2, bold: true)
       Text("Something on this iPhone got in the way. Try again, or close Joint Speaker and open it again.")
-        .font(.custom("InterVariable", size: 15, relativeTo: .subheadline))
-        .foregroundStyle(.white.opacity(0.65))
+        .ui(.callout)
+        .foregroundStyle(Stage.text2)
         .multilineTextAlignment(.center)
         .padding(.bottom, 6)
-      PillButton(title: "Try again", style: .white, action: retry)
+      PillButton(title: "Try again", style: .primary, action: retry)
     }
   }
 }
@@ -75,17 +75,17 @@ struct ConnectingView: View {
   @State private var slow = false
 
   var body: some View {
-    GlassCard {
+    StageCard {
       ProgressView()
-        .tint(.white)
+        .tint(Stage.pink)
         .controlSize(.large)
         .padding(.bottom, 4)
       Text(slow ? "Waking up the party server" : "Connecting")
-        .font(.custom("InterVariable-Medium", size: 20))
+        .ui(.title2, bold: true)
       if slow {
         Text("This can take up to a minute the first time.")
-          .font(.custom("InterVariable", size: 15, relativeTo: .subheadline))
-          .foregroundStyle(.white.opacity(0.65))
+          .ui(.callout)
+          .foregroundStyle(Stage.text2)
           .multilineTextAlignment(.center)
       }
     }
@@ -102,18 +102,18 @@ struct OfflineView: View {
   var changeServer: (() -> Void)?
 
   var body: some View {
-    GlassCard {
+    StageCard {
       Text("Can’t reach the party")
-        .font(.custom("InterVariable-Medium", size: 22))
+        .ui(.title2, bold: true)
       Text("Trying again…")
-        .font(.custom("InterVariable", size: 15, relativeTo: .subheadline))
-        .foregroundStyle(.white.opacity(0.65))
+        .ui(.callout)
+        .foregroundStyle(Stage.text2)
         .multilineTextAlignment(.center)
         .padding(.bottom, 6)
-      PillButton(title: "Try again", style: .white, action: retry)
+      PillButton(title: "Try again", style: .primary, action: retry)
       // Only in testing builds without a built-in server.
       if let changeServer {
-        PillButton(title: "Change server", style: .dark, action: changeServer)
+        PillButton(title: "Change server", style: .quiet, action: changeServer)
       }
     }
     .task {
@@ -123,35 +123,51 @@ struct OfflineView: View {
   }
 }
 
-// MARK: - Pieces matching the web app's look
+// MARK: - Pieces matching the party page's look
 
-/// The pink art behind a dark glass card.
-private struct GlassCard<Content: View>: View {
+/// The party page's colours: white cards on pale grey, black buttons.
+enum Stage {
+  static let paper = Color(red: 0.949, green: 0.949, blue: 0.957)  // #F2F2F4
+  static let card = Color.white
+  static let ink = Color(white: 0.067)  // #111111
+  static let action = ink
+  static let onAction = Color.white
+  static let pink = Color(red: 1, green: 0.310, blue: 0.651)  // #FF4FA6
+  static let text = ink
+  static let text2 = Color.black.opacity(0.64)
+  static let text3 = Color.black.opacity(0.56)
+  static let fill = Color.black.opacity(0.05)
+  static let hair = Color.black.opacity(0.08)
+}
+
+/// The page itself: flat pale grey, the colour under the moving liquid.
+struct StageBackground: View {
+  var body: some View {
+    Stage.paper.ignoresSafeArea()
+  }
+}
+
+/// One white card on the page's grey, like the home page's cards.
+private struct StageCard<Content: View>: View {
   @ViewBuilder let content: Content
 
   var body: some View {
     ZStack {
-      LinearGradient(
-        colors: [Color(red: 1, green: 0.55, blue: 0.75), Color(red: 1, green: 0.18, blue: 0.53),
-                 Color(red: 0.88, green: 0.21, blue: 0.5)],
-        startPoint: .topLeading, endPoint: .bottomTrailing
-      )
-      .ignoresSafeArea()
+      StageBackground()
 
       VStack(spacing: 12) { content }
-        .foregroundStyle(.white)
+        .foregroundStyle(Stage.text)
         .padding(28)
         .frame(maxWidth: 380)
-        .background(.black.opacity(0.55), in: .rect(cornerRadius: 32))
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 32))
-        .overlay(RoundedRectangle(cornerRadius: 32).strokeBorder(.white.opacity(0.14)))
+        .background(Stage.card, in: .rect(cornerRadius: 26))
+        .shadow(color: .black.opacity(0.12), radius: 15, y: 10)
         .padding(.horizontal, 16)
     }
   }
 }
 
 private struct PillButton: View {
-  enum Style { case white, dark }
+  enum Style { case primary, quiet }
 
   let title: String
   let style: Style
@@ -160,11 +176,28 @@ private struct PillButton: View {
   var body: some View {
     Button(action: action) {
       Text(title)
-        .font(.custom("InterVariable-SemiBold", size: 17))
+        .ui(.body, bold: true)
         .frame(maxWidth: .infinity, minHeight: 52)
-        .foregroundStyle(style == .white ? .black : .white)
-        .background(style == .white ? Color.white : Color.white.opacity(0.12), in: .capsule)
+        .foregroundStyle(style == .primary ? Stage.onAction : Stage.ink)
+        .background(style == .primary ? Stage.action : Stage.fill, in: .capsule)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(PressScale())
+  }
+}
+
+extension View {
+  /// The system font at the party page's sizes (title 22, body 16, footnote 13
+  /// at the default text size), growing with the user's text size setting.
+  fileprivate func ui(_ style: Font.TextStyle, bold: Bool = false) -> some View {
+    font(.system(style).weight(bold ? .semibold : .regular))
+  }
+}
+
+/// Buttons shrink a little while pressed, like the page's.
+private struct PressScale: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .scaleEffect(configuration.isPressed ? 0.96 : 1)
+      .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
   }
 }

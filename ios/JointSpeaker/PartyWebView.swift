@@ -68,7 +68,16 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
 
     // The page lays itself out around the notch and home bar (viewport-fit=cover).
     webView.scrollView.contentInsetAdjustmentBehavior = .never
-    webView.scrollView.bounces = false
+    // An app's screen, not a web page. A screen longer than the phone gives at
+    // its ends as any list does; one that fits does not move. A long press
+    // shows no preview of a link or picture, nothing zooms, and a flick slows
+    // down as in any app.
+    webView.scrollView.bounces = true
+    webView.scrollView.alwaysBounceVertical = false
+    webView.scrollView.alwaysBounceHorizontal = false
+    webView.allowsLinkPreview = false
+    webView.scrollView.decelerationRate = .normal
+    webView.scrollView.delegate = self
     webView.isOpaque = false
     webView.backgroundColor = UIColor(named: "LaunchBackground")
     webView.navigationDelegate = self
@@ -321,5 +330,12 @@ final class PartyHostView: UIView, WKNavigationDelegate, WKUIDelegate, WKScriptM
     var top = window?.rootViewController
     while let presented = top?.presentedViewController { top = presented }
     return top
+  }
+}
+
+extension PartyHostView: UIScrollViewDelegate {
+  /// The page asks for no zoom. Should a pinch get through all the same, it ends here.
+  func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+    scrollView.pinchGestureRecognizer?.isEnabled = false
   }
 }

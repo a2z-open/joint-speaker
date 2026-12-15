@@ -8,3 +8,6 @@ DerivedData/
 build/
 ios/Local.xcconfig
 test/device/recordings/
+
+# The launch video project (Motion Kit + Remotion). Kept out of the repository: its tool files name other companies.
+launch-video/

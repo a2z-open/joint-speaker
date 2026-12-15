@@ -269,7 +269,7 @@ nonisolated enum PartyFinder {
         switch state {
         case .ready:
           if case .hostPort(let host, let port) = connection.currentPath?.remoteEndpoint, case .ipv4(let address) = host,
-            let url = URL(string: "http://\(String("\(address)".split(separator: "%").first ?? ""))):\(port.rawValue)")
+            let url = URL(string: "http://\(String("\(address)".split(separator: "%").first ?? "")):\(port.rawValue)")
           {
             end(.found(url))
           } else {

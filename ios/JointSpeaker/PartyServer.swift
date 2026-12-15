@@ -524,6 +524,7 @@ nonisolated final class PartyServer: @unchecked Sendable {
     case "css": "text/css; charset=utf-8"
     case "svg": "image/svg+xml"
     case "png": "image/png"
+    case "webp": "image/webp"
     case "json": "application/json"
     case "webmanifest": "application/manifest+json"
     case "woff2": "font/woff2"

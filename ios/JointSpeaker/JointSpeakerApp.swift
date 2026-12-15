@@ -59,6 +59,9 @@ struct RootView: View {
         #endif
       }
     }
+    // every screen is pale grey: the status bar's text is black, even when
+    // the phone itself is in Dark Mode
+    .preferredColorScheme(.light)
     .task {
       PartyActivityController.shared.appLaunched()
       guard server == nil else { return }

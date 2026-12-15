@@ -11,7 +11,9 @@ import {
   decodeAudio,
 } from './audio.js';
 import { canListen, Ear, makeProbe, locateRound, solveRound } from './calibrate.js';
-import { GlyphField } from './glyphs.js';
+import { pearl, stepPearls } from './pearl.js';
+import { createRing } from './ring.js';
+import { createFlow } from './flow.js';
 import { showOnboarding, onboarded } from './onboarding.js';
 
 // ------------------------------------------------------------------ Helpers
@@ -203,96 +205,9 @@ S.clock.onStep = () => {
   retime();
 };
 
-// ---------------------------------------------------- Living mesh gradient
-
-// Palettes rotate every 20 s. On phones the clock is the shared server clock,
-// so every screen shows the same colours, moving the same way, at the same time.
-// Vivid "photo" palettes: [blob 1, blob 2, blob 3, base].
-// Pink only: one palette, so the colours never cycle away from it.
-const NAMED_PALETTES = {
-  pink: ['#FF2E88', '#FF8DC0', '#FFC2E0', '#E0367F'], // the old bloom palette, its blue made pink
-};
-const PALETTES = [NAMED_PALETTES.pink];
-const PALETTE_SECONDS = 20;
-let paletteIdx = -1;
-
-// Glyph colours for each palette above: [sparkle, core, coastline, strays].
-// White and pale pinks, so they read on the pink artwork.
-const GLYPH_COLORS = [
-  ['#FFFFFF', '#FFE3F0', '#FFB8D9', '#FFFFFF'], // pink
-].map((set) => set.map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))));
-
-/** Glyph colours at shared time t, cross-fading over the same 3 s as the artwork. */
-function glyphColorsAt(t) {
-  const idx = Math.floor(t / PALETTE_SECONDS) % PALETTES.length;
-  const prev = (idx + PALETTES.length - 1) % PALETTES.length;
-  const since = t - Math.floor(t / PALETTE_SECONDS) * PALETTE_SECONDS;
-  const k = smoothstep(Math.min(1, since / 3));
-  return GLYPH_COLORS[idx].map((to, band) => {
-    const from = GLYPH_COLORS[prev][band];
-    return `rgb(${from.map((v, i) => Math.round(v + (to[i] - v) * k)).join(',')})`;
-  });
-}
-const smoothstep = (x) => x * x * (3 - 2 * x);
-
-const BLOB_HTML = '<span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span><span class="blob b4"></span><span class="grain"></span>';
-const meshes = $$('[data-mesh]').map((el) => {
-  el.innerHTML = BLOB_HTML;
-  const named = NAMED_PALETTES[el.dataset.palette];
-  if (named) named.forEach((c, i) => el.style.setProperty(`--c${i + 1}`, c));
-  return {
-    el,
-    blobs: [...el.querySelectorAll('.blob')],
-    still: el.dataset.mesh === 'static',
-    phase: Number(el.dataset.phase) || 0,
-    ambient: el.parentElement.classList.contains('ambient'),
-    glyphs: new GlyphField(el), // neon characters drawn over the artwork
-  };
-});
-
-// Give still meshes one fixed, pleasing arrangement.
-for (const m of meshes) if (m.still) placeBlobs(m, 7 + m.phase, 0, 1);
-
-function placeBlobs(m, t, energy, speed) {
-  m.blobs.forEach((b, i) => {
-    const k = i + 1;
-    const x = 32 * Math.sin(t * 0.21 * speed * k + i * 1.7);
-    const y = 28 * Math.cos(t * 0.17 * speed * (k + 0.3) + i * 2.3);
-    const s = 1 + 0.18 * Math.sin(t * 0.29 + i * 1.1) + energy * 0.12;
-    b.style.transform = `translate(${x.toFixed(2)}%, ${y.toFixed(2)}%) scale(${s.toFixed(3)})`;
-  });
-}
-
+/** Seconds on the party's shared clock (this phone's own clock until it has synced). */
 function sharedSeconds() {
   return (S.clock.synced ? S.clock.now() : Date.now()) / 1000;
-}
-
-function setPalette(t) {
-  const idx = Math.floor(t / PALETTE_SECONDS) % PALETTES.length;
-  if (idx === paletteIdx) return;
-  paletteIdx = idx;
-  const root = document.documentElement.style;
-  PALETTES[idx].forEach((c, i) => root.setProperty(`--c${i + 1}`, c));
-}
-
-function moveMeshes(t, energy) {
-  const speed = 0.35 + energy * 0.25;
-  // Read visibility for every mesh first, then write, so the browser never
-  // has to recalculate styles in the middle of the loop.
-  const visible = meshes.filter((m) => !m.still && (m.ambient || m.el.offsetParent));
-  for (const m of visible) placeBlobs(m, t + m.phase, energy, speed);
-}
-
-// The glyph field over each artwork. Hidden screens are skipped, and the
-// full-page background only gets glyphs on phones, where it becomes the light
-// show; elsewhere it's washed out behind the main artwork anyway.
-function drawGlyphs(t, energy) {
-  const listening = document.body.dataset.screen === 'listen';
-  const visible = meshes.filter((m) => (m.ambient ? listening : m.el.offsetParent));
-  // With reduced motion, draw one still frame instead of animating.
-  const at = reducedMotion ? 0 : t;
-  const colors = glyphColorsAt(t);
-  for (const m of visible) m.glyphs.update(at + m.phase * 7, reducedMotion ? 0 : energy, colors);
 }
 
 // --------------------------------------------------------------------- Audio
@@ -797,7 +712,7 @@ new ResizeObserver(([entry]) => {
   if (entry.contentRect.width === codeRoom) return;
   codeRoom = entry.contentRect.width;
   fitHostCode();
-}).observe($('.host-id'));
+}).observe($('.host-card .holo-ui'));
 
 function renderHost() {
   const st = S.state;
@@ -808,6 +723,7 @@ function renderHost() {
   }
   $('#host-code').setAttribute('aria-label', `Party code ${st.room.split('').join(' ')}`);
   $('#host-sub').textContent = plural(st.speakers, 'speaker');
+  renderRing();
 
   // Stream / Song
   for (const b of $$('.seg [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === S.tab));
@@ -824,13 +740,13 @@ function renderHost() {
   // The receiver, when this server has one, is the better way: every
   // phone, this one too, plays the same copy at the same moment.
   $('#receiver-start').hidden = !rc.available;
-  $('#live-start').classList.toggle('pill-white', !rc.available);
-  $('#live-start').classList.toggle('pill-dark', !!rc.available);
+  $('#live-start').classList.toggle('pill-primary', !rc.available);
+  $('#live-start').classList.toggle('pill-quiet', !!rc.available);
   $('#live-start').hidden = !canStream;
   $('#stream-actions').hidden = !canStream && !rc.available;
   const hint = rc.available ? 'Music app speaker: every phone, this one too, plays in sync.' : streamHint;
   if ($('#stream-hint').textContent !== hint) $('#stream-hint').textContent = hint;
-  $('#stream-hint').hidden = !canStream && !rc.available;
+  $('#stream-hint').hidden = (!canStream && !rc.available) || !hint;
   $('#live-unsupported').hidden = canStream || !!rc.available;
   $('#live-tip').hidden = !inIosApp || receiverOn;
   // This iPhone always plays along while it streams; say how that is going.
@@ -838,7 +754,7 @@ function renderHost() {
   const speakNote = $('#host-speak-note');
   const speakText = {
     starting: 'Starting to play on this iPhone too…',
-    on: 'The music app’s own, too-early sound is turned right down; the volume buttons set how loud the party is here. Your normal volume comes back when you stop.',
+    on: 'The volume buttons set how loud this iPhone plays.',
     'mic-denied': 'To play in step on this iPhone too, iOS needs the microphone switched on: Settings → Joint Speaker → Microphone. Nothing is recorded. Until then, turn this iPhone’s volume down.',
     failed: `This iPhone couldn’t play in step with the others. ${S.hostSpeakDetail} Turn its volume down; it tries again the next time you stream.`.replace(/\s+/g, ' ').trim(),
   }[S.hostSpeakStatus] || '';
@@ -883,8 +799,33 @@ function renderHost() {
   $('#loud-toggle').checked = !!st.loud;
 }
 
+// Every phone in the party, as a card on the host's speaker ring (ring.js).
+const ring = createRing($('#speaker-ring'), { onInvite: () => openBigQr() });
+
+// The flowing colour behind every screen (flow.js), darkest round what the
+// screen is about: the speaker picture, the party card, the tutorial's clip.
+// The party screens stay open for the whole party, so theirs draws less
+// often and smaller; the flow is slow enough that it looks the same.
+const centre = (el) => () => {
+  const b = el.getBoundingClientRect();
+  return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+};
+createFlow($('#home .field'), { origin: centre($('.home-orb')), paused: () => $('#onboard').classList.contains('on') });
+createFlow($('#onboard .field'), { origin: centre($('#onboard .ob-stage')) });
+createFlow($('#host .field'), { origin: centre($('.host-card')), fps: 20, quality: 0.4 });
+createFlow($('#listen .field'), { origin: centre($('#card3d')), fps: 20, quality: 0.4 });
+
+function renderRing() {
+  const list = [...S.members].sort((a, b) => (b.host ? 1 : 0) - (a.host ? 1 : 0));
+  const phones = list.length
+    ? list.map((m) => ({ id: m.id, name: m.name, host: m.host, synced: m.synced, plays: m.plays, me: m.host }))
+    : [{ id: 'me', name: 'This iPhone', host: true, synced: true, plays: true, me: true }];
+  ring.render(phones);
+}
+
 // Speakers shown as a small stack of coloured dots next to the count.
 function renderMembers() {
+  renderRing();
   const dots = $('#speaker-dots');
   const list = [...S.members].sort((a, b) => (b.host ? 1 : 0) - (a.host ? 1 : 0)).slice(0, 6);
   dots.textContent = '';
@@ -949,9 +890,13 @@ function renderListener() {
   const songClock = hasSong && S.file && S.file.buffer && !S.loadingId && st.hostOnline && !unreachable;
   if (!songClock) $('#card-big').textContent = big;
   $('#now-title').textContent = foot;
+  // Under the title: how many phones play it (the card already names the party).
+  $('#np-sub').textContent = plural(st.speakers, 'speaker');
   if (!(hasSong && S.file && S.file.buffer) || unreachable) {
-    $('#np-dur').textContent = right;
-    $('#np-fill').style.width = st.live.on ? '100%' : '0%';
+    const live = st.live.on && !unreachable;
+    $('#np-left').textContent = live ? 'Live' : '';
+    $('#np-dur').textContent = hasSong && !unreachable ? right : '';
+    $('#np-fill').style.width = live ? '100%' : '0%';
   }
 }
 
@@ -968,6 +913,12 @@ function syncStatus() {
 // ------------------------------------------------------------ Frame loop
 
 const card3d = $('#card3d');
+// Every pearl card (pearl.js): the home, host, invite and listener cards.
+const pearls = $$('.pearl').map(pearl);
+const listenPearl = pearls.find((p) => p.el === card3d);
+const listenObj = card3d.querySelector('.holo-obj');
+let listenObjScale = 1;
+let lastFrame = 0;
 let airBlend = 0; // 0 = resting pose, 1 = swaying with the music
 const timeData = new Uint8Array(1024);
 const freqData = new Uint8Array(128);
@@ -1020,9 +971,6 @@ function frame(ts) {
   const l = Math.min(1, level * 2.6);
 
   const t = sharedSeconds();
-  setPalette(t);
-  if (!reducedMotion) moveMeshes(t, S.role === 'listener' ? l : 0);
-  drawGlyphs(t, S.role === 'listener' ? l : 0);
 
   if (S.role === 'listener') {
     const onAir = isOnAir() && S.clock.synced;
@@ -1034,10 +982,18 @@ function frame(ts) {
     const ry = -18 * (1 - b) + b * (Math.sin(t * 0.55) * 14 + l * 6);
     const rx = 6 * (1 - b) + b * (Math.cos(t * 0.42) * 5);
     const sc = 0.92 + b * (0.08 + l * 0.03);
-    card3d.style.setProperty('--ry', `${ry.toFixed(2)}deg`);
-    card3d.style.setProperty('--rx', `${rx.toFixed(2)}deg`);
-    card3d.style.setProperty('--sc', sc.toFixed(4));
+    listenPearl.base = { ry, rx, sc };
+    // The glossy speaker on the card breathes with the music.
+    const pulse = reducedMotion ? 1 : 1 + b * l * 0.07;
+    if (Math.abs(pulse - listenObjScale) > 0.002) {
+      listenObjScale = pulse;
+      listenObj.style.transform = `scale(${pulse.toFixed(3)})`;
+    }
   }
+  const dt = lastFrame ? (ts - lastFrame) / 1000 : 0;
+  stepPearls(t, dt);
+  if (S.role === 'host') ring.step(dt);
+  lastFrame = ts;
 
   if (S.role === 'host' && inIosApp && hostQuiet()) {
     // No audio reaches this page; draw the iPhone's reported level instead.
@@ -1052,10 +1008,10 @@ function frame(ts) {
     // network allows. Say how close, honestly.
     const gap = S.state.delay;
     const tip = S.hostSpeak && S.hostSpeakStatus === 'on'
-      ? 'This iPhone plays in step with the others'
+      ? 'Every phone in step'
       : S.members.length > 1
-        ? `Other phones play ${fmtGap(gap)} after this one`
-        : 'Other phones join in a split second after this one';
+        ? `Other phones play ${fmtGap(gap)} later`
+        : 'Other phones play a split second later';
     if (liveTip.textContent !== tip) liveTip.textContent = tip;
     liveTip.classList.toggle('warn', gap > 300 && !(S.hostSpeak && S.hostSpeakStatus === 'on'));
     const t = ts / 1000;
@@ -1427,13 +1383,12 @@ function renderSync() {
   let good = false;
   let rows = [];
   if (busy) {
-    text = 'Each speaker plays a short sound in turn. Keep them close to this device and the room fairly quiet.';
+    text = 'Keep the phones close and the room quiet.';
   } else if (sy.result) {
     ({ text, good } = syncSummary(sy.result));
     rows = sy.result.error ? [] : sy.result.rows;
   } else if (may) {
-    const n = Math.max(2, S.state ? S.state.speakers : 2);
-    text = `Put every phone next to this ${inIosApp ? 'iPhone' : 'device'}, volume up. Each plays a short sound; this ${inIosApp ? 'iPhone' : 'device'} listens and lines them all up. About ${Math.max(3, Math.round(2 + 0.5 * n))} seconds.`;
+    text = `Put every phone next to this ${inIosApp ? 'iPhone' : 'device'}, volume up.`;
   } else if (canHearHere()) {
     // A phone with a microphone, while the host's device has one too.
     text = 'The host’s device lines up every phone automatically: ask the host to tap Sync.';
@@ -1687,7 +1642,7 @@ async function setupInvite() {
   $('#bigqr-img').src = qrSrc;
   $('#bigqr-link').textContent = S.unreachable
     ? `No network yet. ${inIosApp ? 'Join Wi-Fi, or turn on Personal Hotspot and let friends join it.' : 'Connect this computer to Wi-Fi.'} Then open Invite again.`
-    : `or go to ${base.replace(/^https?:\/\//, '')} and enter`;
+    : `Or open ${base.replace(/^https?:\/\//, '')}`;
   // With several networks (Wi-Fi plus a VPN, say), the QR code uses the best
   // guess; list the rest so a phone that can't connect can try another.
   const othersEl = $('#bigqr-others');
@@ -1708,12 +1663,13 @@ function openBigQr() {
   if (servedHere) setupInvite(); // this device's address may have changed (Wi-Fi to hotspot)
   bigQrReturnFocus = document.activeElement;
   $('#bigqr').hidden = false;
-  $('#bigqr-close').focus();
+  // The dialog itself takes focus, so its first button shows no ring after a tap.
+  $('#bigqr').focus({ preventScroll: true });
 }
 function closeBigQr() {
   if ($('#bigqr').hidden) return;
   $('#bigqr').hidden = true;
-  if (bigQrReturnFocus && bigQrReturnFocus.focus) bigQrReturnFocus.focus();
+  if (bigQrReturnFocus && bigQrReturnFocus.focus) bigQrReturnFocus.focus({ preventScroll: true });
 }
 
 // ------------------------------------------------------------- Join / leave
@@ -1799,10 +1755,12 @@ function paintOtp() {
 
 // The code comes from the link: /WUUH, or ?r=WUUH from older invites.
 const params = new URLSearchParams(location.search);
+// ?debug shows the sync sheet's numbers for testers.
+if (params.has('debug')) document.documentElement.classList.add('debug');
 const linkCode = params.get('r') || (location.pathname.match(/^\/([A-Za-z]{4})$/) || [])[1];
 if (linkCode) {
   codeInput.value = linkCode.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
-  $('#home .panel-title').textContent = 'Join the party';
+  $('#join-form .card-title').textContent = 'Join the party';
 }
 // Sent here by the app after it found this party by its code: join right away.
 const joinNow = linkCode && params.get('join') === '1' && codeInput.value.length === 4;
@@ -1814,6 +1772,60 @@ codeInput.addEventListener('input', () => {
 });
 for (const ev of ['focus', 'blur', 'keyup', 'click']) codeInput.addEventListener(ev, paintOtp);
 
+// The keyboard would cover the code boxes: an iPhone does not move the page
+// for this field (its real input is see-through). So the home screen goes up
+// itself, by what the Join card needs to show whole above the keyboard.
+const homeScreen = $('#home');
+const joinForm = $('#join-form');
+const view = window.visualViewport;
+// On an iPhone the keyboard is as tall each time: go up with it, not after it.
+const knowsKeyboard = /iPhone|iPod/.test(navigator.userAgent);
+let lift = 0;
+let liftTimer = 0;
+let restTimer = 0;
+function setLift(px) {
+  px = Math.max(0, Math.round(px));
+  if (px === lift) return;
+  lift = px;
+  clearTimeout(liftTimer);
+  homeScreen.classList.add('lifted');
+  homeScreen.classList.toggle('typing', px > 0);
+  homeScreen.style.setProperty('--lift', `${px}px`);
+  if (!px) liftTimer = setTimeout(() => homeScreen.classList.remove('lifted'), 480);
+}
+// Where the card ends with no lift, measured from the top of what the screen shows of the page.
+const cardEnd = () => homeScreen.getBoundingClientRect().top + joinForm.offsetTop + joinForm.offsetHeight;
+// Once the keyboard and the page are at rest: the exact lift. If the page did
+// move by itself, only what is still missing.
+function fitKeyboard() {
+  if (!view || document.activeElement !== codeInput) return setLift(0);
+  const keyboard = Math.round(window.innerHeight - view.height);
+  if (keyboard >= 120) local.set('js.kb', String(keyboard)); // a real keyboard, not only the bar a web field gets
+  setLift(cardEnd() + 8 - (view.offsetTop + view.height));
+}
+function fitKeyboardAtRest(ms = 140) {
+  clearTimeout(restTimer);
+  restTimer = setTimeout(fitKeyboard, ms);
+}
+if (view) {
+  view.addEventListener('resize', () => fitKeyboardAtRest());
+  view.addEventListener('scroll', () => fitKeyboardAtRest());
+}
+codeInput.addEventListener('focus', () => {
+  if (knowsKeyboard && view && view.height > window.innerHeight - 120) {
+    // The keyboard is on its way up: as tall as the last time, or a fair guess the first time.
+    const saved = local.get('js.kb', '');
+    const keyboard = saved === '' ? Math.round(window.innerHeight * 0.46) : Number(saved);
+    setLift(cardEnd() + 8 - (window.innerHeight - keyboard));
+  }
+  fitKeyboardAtRest(1600); // in case no keyboard comes (one is plugged in)
+});
+codeInput.addEventListener('blur', () => { clearTimeout(restTimer); setLift(0); });
+// As in any app, a touch outside the card puts the keyboard away.
+homeScreen.addEventListener('pointerdown', (e) => {
+  if (document.activeElement === codeInput && !e.target.closest('#join-form')) codeInput.blur();
+});
+
 $('#join-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const code = codeInput.value.trim().toUpperCase();
@@ -1822,6 +1834,7 @@ $('#join-form').addEventListener('submit', (e) => {
     codeInput.focus();
     return;
   }
+  codeInput.blur(); // the keyboard goes away: what happens next shows on the whole screen
   S.name = deviceName;
   if (canFindParty) findParty(code);
   else startSession('listener', code);
@@ -1900,7 +1913,7 @@ function openSheet() {
   sheetReturnFocus = document.activeElement;
   $('#delay-field').hidden = inIosApp || receiverLive() || (S.tab !== 'live' && !(S.state && S.state.live.on));
   $('#settings').hidden = false;
-  $('#settings-close').focus();
+  $('#settings .panel').focus({ preventScroll: true });
 }
 function closeSheet() {
   if ($('#settings').hidden) return;
@@ -1914,7 +1927,7 @@ function openPrivacy() {
   const frame = $('#privacy-frame');
   if (!frame.src) frame.src = '/privacy.html';
   $('#privacy').hidden = false;
-  $('#privacy-close').focus();
+  $('#privacy .panel').focus({ preventScroll: true });
 }
 function closePrivacy() {
   if ($('#privacy').hidden) return;
@@ -1940,7 +1953,7 @@ function openSync() {
   for (const el of $$('#sync .host-only')) el.hidden = S.role !== 'host';
   $('#sync').hidden = false;
   renderSync();
-  $('#sync-close').focus();
+  $('#sync .panel').focus({ preventScroll: true });
 }
 function closeSync() {
   if ($('#sync').hidden) return;
@@ -2132,11 +2145,10 @@ document.addEventListener('pointerdown', () => {
 
 if (inIosApp) {
   $('#live-start').textContent = 'Start streaming';
-  streamHint = 'Every other phone plays right after this one.';
+  streamHint = '';
   $('#onboard-btn').hidden = false;
   $('#onboard-btn').addEventListener('click', showOnboarding);
 }
-$('#wifi-hint').hidden = !onLan;
 // Streaming from a computer needs a browser that can share a tab's sound (see
 // sharesTabSound); remind anyone hosting from one that can't.
 $('#chrome-hint').hidden = sharesTabSound || isMobile || inIosApp;
@@ -2148,5 +2160,7 @@ if (params.has('host')) {
   startSession('host', null);
 }
 
-// The first time the iPhone app opens, show how it works.
-if (inIosApp && !onboarded() && document.body.dataset.screen === 'home') showOnboarding();
+// The first time the iPhone app opens, show how it works. Not on top of a
+// party this page is already joining (a code typed in the app opens the
+// host's copy of the page, which has no memory of the first time).
+if (inIosApp && !onboarded() && !S.role && document.body.dataset.screen === 'home') showOnboarding();

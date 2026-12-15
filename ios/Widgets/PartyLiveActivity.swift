@@ -15,22 +15,22 @@ struct PartyLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: PartyActivityAttributes.self) { context in
       LockScreenView(room: context.attributes.room, state: context.shown)
-        .activityBackgroundTint(Color(red: 0.055, green: 0.055, blue: 0.063))
+        .activityBackgroundTint(Color(red: 0.031, green: 0.031, blue: 0.031))
         .activitySystemActionForegroundColor(.white)
     } dynamicIsland: { context in
       let state = context.shown
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
           VStack(alignment: .leading, spacing: 2) {
-            Text("CODE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            Text(context.attributes.room).font(.system(.title, design: .rounded).weight(.bold)).monospaced()
+            Text("Party code").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Text(context.attributes.room).font(.title.weight(.medium))
           }
           .padding(.leading, 6)
         }
         DynamicIslandExpandedRegion(.trailing) {
           VStack(alignment: .trailing, spacing: 2) {
-            Text("PHONES").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            Text("\(state.speakers)").font(.system(.title, design: .rounded).weight(.bold))
+            Text("Phones").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Text("\(state.speakers)").font(.title.weight(.medium))
           }
           .padding(.trailing, 6)
         }
@@ -40,7 +40,7 @@ struct PartyLiveActivity: Widget {
       } compactLeading: {
         // Just the code: it's what guests ask for, and space here is tight.
         Text(context.attributes.room)
-          .font(.system(.callout, design: .rounded).weight(.bold)).monospaced()
+          .font(.callout.weight(.semibold))
           .lineLimit(1).minimumScaleFactor(0.7)
           .padding(.leading, 4)
       } compactTrailing: {
@@ -64,12 +64,12 @@ private struct LockScreenView: View {
   var body: some View {
     HStack(alignment: .center) {
       VStack(alignment: .leading, spacing: 4) {
-        Text("JOINT SPEAKER · CODE")
-          .font(.caption2.weight(.semibold)).tracking(0.6)
+        Text("Party code")
+          .font(.caption.weight(.semibold))
           .foregroundStyle(.white.opacity(0.55))
         Text(room)
-          .font(.system(size: 40, weight: .bold, design: .rounded)).monospaced()
-          .foregroundStyle(.white)
+          .font(.system(size: 40, weight: .bold)).tracking(-0.4)
+          .foregroundStyle(Self.rainbow)
       }
       Spacer(minLength: 12)
       VStack(alignment: .trailing, spacing: 8) {
@@ -84,6 +84,17 @@ private struct LockScreenView: View {
     .padding(.horizontal, 20)
     .padding(.vertical, 16)
   }
+
+  /// The party card's rainbow letters, as in the app.
+  static let rainbow = LinearGradient(
+    colors: [
+      Color(red: 0.780, green: 0.490, blue: 1),  // #C77DFF
+      Color(red: 1, green: 0.361, blue: 0.659),  // #FF5CA8
+      Color(red: 1, green: 0.608, blue: 0.773),  // #FF9BC5
+      Color(red: 0.553, green: 0.733, blue: 1),  // #8DBBFF
+      Color(red: 0.498, green: 0.890, blue: 0.855),  // #7FE3DA
+    ],
+    startPoint: .leading, endPoint: .trailing)
 }
 
 private struct StatusPill: View {
@@ -132,20 +143,20 @@ extension ActivityViewContext<PartyActivityAttributes> {
 }
 
 extension PartyActivityAttributes.ContentState {
-  /// The app's own colors: red for live, amber for a pause, grey otherwise.
+  /// The app's own colors: brand pink for live, amber for a pause, grey otherwise.
   var color: Color {
     if gone { return .gray }
     if live && quiet { return Color(red: 1, green: 0.698, blue: 0.141) }
-    if live { return Color(red: 1, green: 0.231, blue: 0.188) }
+    if live { return Color(red: 1, green: 0.310, blue: 0.651) }
     if stopped { return Color(red: 1, green: 0.698, blue: 0.141) }
     return .gray
   }
 
   var hint: String? {
-    if gone { return "open Joint Speaker" }
-    if live && quiet { return "press play in your music app" }
+    if gone { return "Open Joint Speaker" }
+    if live && quiet { return "Press play in your music app" }
     if live { return nil }
-    return "open the app to stream"
+    return "Open the app to stream"
   }
 }
 

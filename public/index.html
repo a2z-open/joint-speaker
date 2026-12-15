@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#E0367F">
+  <meta name="theme-color" content="#F2F2F4">
   <meta name="color-scheme" content="light">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,73 +13,97 @@
   <title>Joint Speaker</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body data-screen="home">
-
-<!-- A soft, blurred copy of the artwork fills everything around it. -->
-<div class="ambient" aria-hidden="true"><div class="mesh" data-mesh data-phase="0"></div></div>
 
 <div id="island" class="island" aria-hidden="true"><span class="island-dot"></span><span class="island-text"></span></div>
 <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
 
 <!-- ============================================================ Home -->
-<main id="home" class="screen framed">
-  <div class="window" aria-hidden="true"><div class="mesh" data-mesh data-phase="1.5"></div><span class="dither"></span></div>
+<main id="home" class="screen page home">
+  <!-- Flowing liquid colour in the speaker's own colours (flow.js). -->
+  <canvas class="field" aria-hidden="true"></canvas>
+  <header class="topbar">
+    <span class="brand"><span class="logo" aria-hidden="true"></span>Joint Speaker</span>
+    <button id="onboard-btn" class="btn-sq" type="button" hidden>How it works</button>
+  </header>
 
-  <form id="join-form" class="panel" autocomplete="off">
-    <span class="logo" aria-hidden="true"></span>
-    <h1 class="panel-title">Joint Speaker</h1>
-    <p class="panel-sub">Every phone, one speaker.</p>
+  <section class="lead">
+    <img class="home-orb" src="/art-speaker.webp" alt="" width="480" height="480" decoding="async" draggable="false">
+    <h1 class="lead-title">Every phone,<br>one speaker.</h1>
+  </section>
 
+  <form id="join-form" class="card join-card" autocomplete="off">
+    <label class="card-title" for="code-input">Join a party</label>
     <div class="otp" data-otp>
       <input id="code-input" class="otp-input" maxlength="4" autocapitalize="characters"
-             autocorrect="off" spellcheck="false" aria-label="Party code" required>
+             autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="Party code" required>
       <span class="otp-cell"></span><span class="otp-cell"></span>
       <span class="otp-cell"></span><span class="otp-cell"></span>
     </div>
-    <button class="pill pill-white pill-block" type="submit">Join</button>
-
-    <p class="or"><span>or</span></p>
-    <button id="resume-host-btn" class="pill pill-dark pill-block" type="button" hidden>Back to party <b></b></button>
-    <button id="host-btn" class="pill pill-dark pill-block" type="button">Start a party</button>
-
-    <p id="wifi-hint" class="panel-foot">Use the same Wi-Fi as the host, or the host’s hotspot</p>
-    <p id="chrome-hint" class="panel-foot panel-foot-sub" hidden>Hosting from a computer? This browser can only play song files, because it can’t share a tab’s sound. Friends can join from any browser.</p>
-    <div class="home-links">
-      <button id="onboard-btn" class="link-btn" type="button" hidden>how it works</button>
-      <button id="privacy-btn" class="link-btn" type="button">privacy</button>
-    </div>
+    <button class="pill pill-primary pill-block" type="submit">Join</button>
   </form>
+
+  <button id="resume-host-btn" class="card row-card" type="button" hidden>
+    <span class="row-title">Back to party <b></b></span>
+    <span class="pill pill-primary pill-sm" aria-hidden="true">Open</span>
+  </button>
+  <div class="card row-card">
+    <p class="row-title">Start a party</p>
+    <button id="host-btn" class="pill pill-primary pill-sm" type="button" aria-label="Start a party">Start</button>
+  </div>
+
+  <div class="home-foot">
+    <p id="chrome-hint" class="foot-note" hidden>Hosting from a computer? This browser can only play song files, because it can’t share a tab’s sound. Friends can join from any browser.</p>
+    <button id="privacy-btn" class="link-btn" type="button">Privacy</button>
+  </div>
 </main>
 
 <!-- ============================================================ Host -->
-<main id="host" class="screen framed" hidden>
-  <div class="window" aria-hidden="true"><div class="mesh" data-mesh data-phase="3"></div><span class="dither"></span></div>
-
-  <section class="panel host-panel" aria-label="Your party">
-    <div class="host-top">
-      <div class="host-id">
-        <p class="tiny"><span class="conn" data-conn><i></i><span class="sr-only">Connecting</span></span>Party</p>
-        <p id="host-code" class="code-big" aria-label="Party code">····</p>
-        <p class="tiny"><span id="speaker-dots" class="dots" aria-hidden="true"></span><span id="host-sub">1 speaker</span></p>
-      </div>
-      <button id="qr-open" class="qr-mini" type="button" aria-label="Show QR code to invite phones">
-        <img id="qr" alt="" width="84" height="84">
-      </button>
+<main id="host" class="screen page" hidden>
+  <canvas class="field" aria-hidden="true"></canvas>
+  <header class="topbar">
+    <div class="title-block">
+      <h1 class="page-title">Your party</h1>
+      <p class="page-sub conn" data-conn><i aria-hidden="true"></i><span>Connecting</span></p>
     </div>
+    <button type="button" class="btn-sq" data-leave>End party</button>
+  </header>
 
-    <div class="seg" role="tablist" aria-label="Music source">
-      <button type="button" role="tab" data-tab="live" aria-selected="true">Stream</button>
-      <button type="button" role="tab" data-tab="file" aria-selected="false">Song</button>
+  <!-- The party card: a black collectible card that leans with a finger (pearl.js). -->
+  <section class="holo pearl host-card" data-sway="2.5" aria-label="Your party">
+    <div class="pearl-face holo-face">
+      <span class="sheen" aria-hidden="true"></span>
+      <div class="holo-ui">
+        <p class="holo-kicker">Party code</p>
+        <img class="holo-obj" src="/art-speaker.webp" alt="" width="240" height="240" aria-hidden="true" draggable="false">
+        <p id="host-code" class="holo-code" aria-label="Party code">····</p>
+        <span class="holo-dash" aria-hidden="true"></span>
+        <div class="holo-foot">
+          <p class="holo-cap">Scan to join</p>
+          <button id="qr-open" class="holo-qr" type="button" aria-label="Show QR code to invite phones">
+            <img id="qr" alt="" width="52" height="52" draggable="false">
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card music-card" aria-label="Music">
+    <div class="card-head">
+      <p class="card-title">Music</p>
+      <div class="seg" role="tablist" aria-label="Music source">
+        <button type="button" role="tab" data-tab="live" aria-selected="true">Stream</button>
+        <button type="button" role="tab" data-tab="file" aria-selected="false">Song</button>
+      </div>
     </div>
 
     <div id="tab-live" class="tab">
       <div id="live-idle" class="stack">
         <div class="pill-row" id="stream-actions">
-          <button id="receiver-start" class="pill pill-white" type="button" hidden>Music app speaker</button>
-          <button id="live-start" class="pill pill-white" type="button">Share a tab</button>
+          <button id="receiver-start" class="pill pill-primary" type="button" hidden>Music app speaker</button>
+          <button id="live-start" class="pill pill-primary" type="button">Share a tab</button>
         </div>
         <p class="tiny" id="stream-hint">Pick the tab playing your music and keep “Share tab audio” on</p>
         <p id="live-unsupported" class="tiny" hidden>To stream music, use the iPhone app, or a computer browser that can share a tab’s sound</p>
@@ -88,11 +112,11 @@
         <div class="live-row">
           <span class="live-dot" aria-hidden="true"></span>
           <span class="live-text">Live</span>
-          <button id="live-stop" class="pill pill-dark pill-sm" type="button">Stop</button>
+          <button id="live-stop" class="pill pill-quiet pill-sm" type="button">Stop</button>
         </div>
         <div id="live-bars" class="bars" aria-hidden="true"></div>
         <p id="live-silent" class="tiny" hidden>Press play in your music app</p>
-        <p id="live-tip" class="tiny" hidden>This iPhone plays in step with the others</p>
+        <p id="live-tip" class="tiny" hidden>Every phone in step</p>
         <p id="host-speak-note" class="tiny" hidden></p>
       </div>
     </div>
@@ -128,62 +152,84 @@
           </label>
         </div>
       </div>
-      <label id="file-empty" class="pill pill-white pill-block file-pick">
+      <label id="file-empty" class="pill pill-primary pill-block file-pick">
         Choose a song
         <input class="file-input" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac">
       </label>
     </div>
-
-    <nav class="panel-actions" aria-label="Party actions">
-      <button id="show-room" type="button">Invite</button>
-      <button id="sync-btn" type="button">Sync<i id="sync-flag" class="flag" hidden></i></button>
-      <button id="settings-btn" type="button">Settings</button>
-      <button type="button" data-leave>End</button>
-    </nav>
   </section>
+
+  <!-- Every phone in the party as a card on a ring you can spin (ring.js). -->
+  <section class="ring-tile" aria-labelledby="ring-title">
+    <div class="ring-head">
+      <p id="ring-title" class="ring-title">Speakers</p>
+      <p class="ring-count"><span id="speaker-dots" hidden></span><span id="host-sub">1 speaker</span></p>
+    </div>
+    <div class="ring-stage">
+      <div id="speaker-ring" class="ring" role="list" aria-label="Phones in the party"></div>
+    </div>
+  </section>
+
+  <nav class="card list" aria-label="Party actions">
+    <button id="show-room" class="list-row" type="button">
+      <span class="list-key">Invite</span>
+      <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+    <button id="sync-btn" class="list-row" type="button">
+      <span class="list-key">Sync<i id="sync-flag" class="flag" hidden></i></span>
+      <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+    <button id="settings-btn" class="list-row" type="button">
+      <span class="list-key">Settings</span>
+      <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+  </nav>
 </main>
 
 <!-- ======================================================== Listener -->
-<main id="listen" class="screen listen" hidden>
+<main id="listen" class="screen page listen" hidden>
+  <canvas class="field" aria-hidden="true"></canvas>
   <div class="stage3d">
-    <div id="card3d" class="card3d">
-      <div class="face">
-        <div class="mesh" data-mesh data-phase="0"></div>
-        <span class="dither"></span>
-        <span class="gloss"></span>
-        <div class="face-ui">
-          <p id="card-top" class="face-tiny">Party ····</p>
-          <p id="card-big" class="big-thin">····</p>
-          <div class="face-line" aria-hidden="true"><span id="np-fill"></span></div>
-          <div class="face-foot">
-            <span id="now-title" class="face-tiny">Waiting for music</span>
-            <span id="np-dur" class="face-tiny"></span>
-          </div>
+    <div id="card3d" class="holo pearl listen-card">
+      <div class="pearl-face holo-face face">
+        <span class="sheen" aria-hidden="true"></span>
+        <div class="holo-ui">
+          <p id="card-top" class="holo-kicker">Party ····</p>
+          <img class="holo-obj" src="/art-speaker.webp" alt="" width="240" height="240" aria-hidden="true" draggable="false">
+          <p id="card-big" class="holo-code">····</p>
+          <span class="holo-dash" aria-hidden="true"></span>
         </div>
       </div>
     </div>
   </div>
 
+  <section class="card player" aria-label="Now playing">
+    <p id="now-title" class="np-title">Waiting for music</p>
+    <p id="np-sub" class="np-sub"></p>
+    <div class="np-line" aria-hidden="true"><span id="np-fill"></span></div>
+    <div class="np-row"><span id="np-left"></span><span id="np-dur"></span></div>
+    <div class="listen-actions">
+      <button id="timing-btn" class="pill pill-quiet" type="button">Sync</button>
+      <button class="pill pill-quiet" type="button" data-leave>Leave</button>
+    </div>
+  </section>
   <p id="now-meta" class="listen-tip">Volume up · Keep screen on</p>
-
-  <div class="listen-actions">
-    <button id="timing-btn" class="pill pill-glass" type="button">Sync</button>
-    <button class="pill pill-glass" type="button" data-leave>Leave</button>
-  </div>
 </main>
 
 <!-- ========================================================= Overlays -->
 <div id="settings" class="overlay" hidden>
-  <div class="panel sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <div class="panel sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
     <p id="settings-title" class="panel-title">Settings</p>
-    <label class="set-row host-only" for="local-toggle">
-      <span>Play here too</span>
-      <input id="local-toggle" class="switch" type="checkbox" role="switch" checked>
-    </label>
-    <label class="set-row host-only" for="loud-toggle">
-      <span>Loud mode</span>
-      <input id="loud-toggle" class="switch" type="checkbox" role="switch">
-    </label>
+    <div class="group host-only">
+      <label class="set-row" for="local-toggle">
+        <span>Play here too</span>
+        <input id="local-toggle" class="switch" type="checkbox" role="switch" checked>
+      </label>
+      <label class="set-row" for="loud-toggle">
+        <span>Loud mode</span>
+        <input id="loud-toggle" class="switch" type="checkbox" role="switch">
+      </label>
+    </div>
     <div id="delay-field" class="host-only">
       <div class="bar-range" data-bar>
         <span class="bar-fill"></span>
@@ -192,102 +238,102 @@
         <input id="delay" type="range" min="300" max="3000" step="100" value="1000">
       </div>
     </div>
-    <button id="settings-close" class="pill pill-white pill-block" type="button">Done</button>
+    <button id="settings-close" class="pill pill-primary pill-block" type="button">Done</button>
   </div>
 </div>
 
 <!-- The privacy policy (privacy.html), loaded the first time it opens. -->
 <div id="privacy" class="overlay" hidden>
-  <div class="panel sheet privacy-sheet" role="dialog" aria-modal="true" aria-labelledby="privacy-title">
+  <div class="panel sheet privacy-sheet" role="dialog" aria-modal="true" aria-labelledby="privacy-title" tabindex="-1">
     <p id="privacy-title" class="panel-title">Privacy</p>
     <iframe id="privacy-frame" title="Privacy policy"></iframe>
-    <button id="privacy-close" class="pill pill-white pill-block" type="button">Done</button>
+    <button id="privacy-close" class="pill pill-primary pill-block" type="button">Done</button>
   </div>
 </div>
 
 <div id="sync" class="overlay" hidden>
-  <div class="panel sheet" role="dialog" aria-modal="true" aria-labelledby="sync-title">
+  <div class="panel sheet" role="dialog" aria-modal="true" aria-labelledby="sync-title" tabindex="-1">
     <p id="sync-title" class="panel-title">Sync</p>
     <p id="sync-note" class="sync-note" role="status" aria-live="polite"></p>
     <ul id="sync-list" class="sync-list" hidden></ul>
-    <button id="autosync-btn" class="pill pill-white pill-block" type="button">Auto-sync</button>
-    <button id="beeps-btn" class="pill pill-dark pill-block host-only" type="button">Play test clicks</button>
+    <button id="autosync-btn" class="pill pill-primary pill-block" type="button">Auto-sync</button>
+    <button id="beeps-btn" class="pill pill-quiet pill-block host-only" type="button">Play test clicks</button>
     <div data-nudge></div>
-    <button id="sync-close" class="pill pill-dark pill-block" type="button">Done</button>
+    <button id="sync-close" class="pill pill-quiet pill-block" type="button">Done</button>
   </div>
 </div>
 
-<div id="bigqr" class="overlay light" role="dialog" aria-modal="true" aria-label="Scan to join" hidden>
+<!-- Invite: the party card's other side, with the QR code on it. -->
+<div id="bigqr" class="overlay invite" role="dialog" aria-modal="true" aria-label="Scan to join" tabindex="-1" hidden>
   <div class="bigqr-inner">
-    <p class="tiny-ink">Scan to join</p>
-    <div class="bigqr-code"><img id="bigqr-img" alt="QR code to join the party"></div>
-    <p id="bigqr-code" class="code-huge"></p>
-    <p id="bigqr-link" class="tiny-ink"></p>
-    <p id="bigqr-others" class="tiny-ink" hidden></p>
-    <p class="tiny-ink">Won't open? The phone must be on the same Wi-Fi as this device.</p>
+    <div class="holo pearl invite-card" data-sway="2">
+      <div class="pearl-face holo-face">
+        <span class="sheen" aria-hidden="true"></span>
+        <div class="holo-ui invite-ui">
+          <p class="holo-kicker">Scan to join</p>
+          <div class="bigqr-code"><img id="bigqr-img" alt="QR code to join the party" draggable="false"></div>
+          <p id="bigqr-code" class="holo-code"></p>
+        </div>
+      </div>
+    </div>
+    <div class="invite-text">
+      <p id="bigqr-link" class="tiny-ink"></p>
+      <p id="bigqr-others" class="tiny-ink" hidden></p>
+      <p class="tiny-ink">Same Wi-Fi as this phone</p>
+    </div>
     <div class="pill-row">
-      <button id="copy-link" class="pill pill-glass" type="button"><span id="copy-link-text">Copy link</span></button>
-      <button id="bigqr-close" class="pill pill-ink" type="button">Done</button>
+      <button id="copy-link" class="pill pill-quiet" type="button"><span id="copy-link-text">Copy link</span></button>
+      <button id="bigqr-close" class="pill pill-primary" type="button">Done</button>
     </div>
   </div>
 </div>
 
 <div id="resume" class="overlay" hidden>
   <div class="panel sheet">
-    <span class="logo" aria-hidden="true"></span>
+    <span class="logo logo-lg" aria-hidden="true"></span>
     <p class="panel-title">Sound paused</p>
-    <button id="resume-btn" class="pill pill-white pill-block" type="button">Resume</button>
+    <button id="resume-btn" class="pill pill-primary pill-block" type="button">Resume</button>
   </div>
 </div>
 
-<!-- First-run tutorial (onboarding.js): five short steps, each a clip of the real
+<!-- First-run tutorial (onboarding.js): three short steps, each a clip of the real
      app (made by scripts/make-walkthrough.mjs), with one line about it. -->
 <div id="onboard" class="onboard" role="dialog" aria-modal="true" aria-label="How Joint Speaker works" tabindex="-1" hidden>
-  <!-- the app's own moving artwork (app.js animates every [data-mesh]) -->
-  <div class="window" aria-hidden="true"><div class="mesh" data-mesh data-phase="4.5"></div></div>
+  <!-- the same flowing colour as home -->
+  <canvas class="field" aria-hidden="true"></canvas>
   <div class="ob-top">
     <button class="ob-back" type="button" aria-label="Back">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
     </button>
-    <button class="ob-skip" type="button">skip</button>
+    <button class="ob-skip" type="button">Skip</button>
   </div>
 
   <div class="ob-stage" aria-hidden="true">
     <video class="ob-art" muted playsinline loop preload="none" data-src="/walk-1.mp4"></video>
     <video class="ob-art" muted playsinline loop preload="none" data-src="/walk-2.mp4"></video>
     <video class="ob-art" muted playsinline loop preload="none" data-src="/walk-3.mp4"></video>
-    <video class="ob-art" muted playsinline loop preload="none" data-src="/walk-4.mp4"></video>
-    <video class="ob-art" muted playsinline loop preload="none" data-src="/walk-5.mp4"></video>
   </div>
 
-  <div class="ob-copy">
-    <section class="ob-page" aria-label="Step 1 of 5">
-      <h2 class="ob-title">every phone, one speaker</h2>
-      <p class="ob-body">play music on one phone, and every phone in the room plays it at the same moment.</p>
+  <div class="ob-copy" aria-live="polite" aria-atomic="true">
+    <section class="ob-page" aria-label="Step 1 of 3">
+      <h2 class="ob-title">Start a party</h2>
+      <p class="ob-body">On the iPhone with the music, tap Start to get your party code.</p>
     </section>
-    <section class="ob-page" aria-label="Step 2 of 5">
-      <h2 class="ob-title">start a party</h2>
-      <p class="ob-body">on the phone with the music, tap start&nbsp;a&nbsp;party. you get a 4-letter code.</p>
+    <section class="ob-page" aria-label="Step 2 of 3">
+      <h2 class="ob-title">Friends join</h2>
+      <p class="ob-body">Use the same Wi-Fi. Friends scan your QR code or type the code in the app, then tap Join.</p>
     </section>
-    <section class="ob-page" aria-label="Step 3 of 5">
-      <h2 class="ob-title">friends join in seconds</h2>
-      <p class="ob-body">they scan your qr code, or type the code. nothing to install. same wi-fi, or your hotspot.</p>
-    </section>
-    <section class="ob-page" aria-label="Step 4 of 5">
-      <h2 class="ob-title">press play</h2>
-      <p class="ob-body">tap start streaming, then start broadcast. play music in any app, and every phone plays it.</p>
-    </section>
-    <section class="ob-page" aria-label="Step 5 of 5">
-      <h2 class="ob-title">perfectly in sync</h2>
-      <p class="ob-body">sounds a little off? tap sync, then auto&#8209;sync. this iphone lines every phone up.</p>
+    <section class="ob-page" aria-label="Step 3 of 3">
+      <h2 class="ob-title">Press play</h2>
+      <p class="ob-body">Tap Start streaming, then Start Broadcast. Press play in your music app.</p>
     </section>
   </div>
 
   <div class="ob-foot">
-    <div class="ob-steps" role="progressbar" aria-label="Tutorial progress" aria-valuemin="1" aria-valuemax="5" aria-valuenow="1">
-      <i></i><i></i><i></i><i></i><i></i>
+    <div class="ob-steps" role="progressbar" aria-label="Tutorial progress" aria-valuemin="1" aria-valuemax="3" aria-valuenow="1">
+      <i></i><i></i><i></i>
     </div>
-    <button class="ob-next pill pill-white pill-block" type="button">continue</button>
+    <button class="ob-next pill pill-primary pill-block" type="button">Continue</button>
   </div>
 </div>
 
@@ -299,7 +345,7 @@
       <span class="bar-value nudge-val">0 ms</span>
       <input class="nudge" type="range" min="-400" max="400" step="5" value="0" aria-label="Timing offset in milliseconds">
     </div>
-    <p class="tiny">By hand: slide right if this device sounds late</p>
+    <p class="tiny">Slide right if this phone sounds late</p>
     <p class="tiny diag"></p>
   </div>
 </template>

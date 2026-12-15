@@ -42,9 +42,9 @@ async function open(t, inApp = true) {
 
 const title = (page) => page.textContent('.ob-page.active .ob-title');
 const button = (page) => page.textContent('.ob-next');
-const TITLES = ['every phone, one speaker', 'start a party', 'friends join in seconds', 'press play', 'perfectly in sync'];
+const TITLES = ['Start a party', 'Friends join', 'Press play'];
 
-test('first open walks through five steps, each with its clip of the app, then stays done', { skip, timeout: 60000 }, async (t) => {
+test('first open walks through three steps, each with its clip of the app, then stays done', { skip, timeout: 60000 }, async (t) => {
   const page = await open(t);
   await page.waitForSelector('#onboard.on');
   const seen = [];
@@ -55,12 +55,12 @@ test('first open walks through five steps, each with its clip of the app, then s
     assert.equal(await page.$$eval('video.ob-art.active', (v) => v.length), 1);
     await page.waitForFunction(() => document.querySelector('video.ob-art.active').src.startsWith('blob:'));
     assert.equal(await page.getAttribute('.ob-steps', 'aria-valuenow'), String(i + 1));
-    assert.equal(await button(page), i === TITLES.length - 1 ? 'get started' : 'continue');
+    assert.equal(await button(page), i === TITLES.length - 1 ? 'Get started' : 'Continue');
     await page.click('.ob-next');
   }
   assert.deepEqual(seen, TITLES);
   await page.waitForSelector('#onboard', { state: 'hidden' });
-  for (let i = 1; i <= 5; i++) {
+  for (let i = 1; i <= TITLES.length; i++) {
     const res = await page.request.get(`http://localhost:${PORT}/walk-${i}.mp4`);
     assert.equal(res.status(), 200, `walk-${i}.mp4 is there`);
   }
@@ -68,7 +68,7 @@ test('first open walks through five steps, each with its clip of the app, then s
   await page.reload();
   await page.waitForTimeout(1000);
   assert.ok(await page.isHidden('#onboard'), 'it does not come back once done');
-  assert.ok(await page.evaluate(() => document.fonts.check('500 16px Inter')), 'Inter is loaded');
+  assert.ok(await page.evaluate(() => getComputedStyle(document.body).fontFamily.includes('system-ui')), 'the phone\'s own font');
   await page.click('#onboard-btn'); // how it works
   await page.waitForSelector('#onboard.on');
   assert.equal(await title(page), TITLES[0], 'it starts again from the first step');
@@ -112,4 +112,37 @@ test('a plain browser never shows the onboarding', { skip, timeout: 30000 }, asy
   await page.waitForTimeout(1000);
   assert.ok(await page.isHidden('#onboard'));
   assert.ok(await page.isHidden('#onboard-btn'));
+});
+
+test('Reduce Motion shows the action on every step without playing a clip', { skip, timeout: 30000 }, async (t) => {
+  const page = await open(t);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.reload();
+  await page.waitForSelector('#onboard.on');
+  for (let i = 1; i <= TITLES.length; i++) {
+    const video = page.locator('video.ob-art.active');
+    assert.equal(await video.getAttribute('poster'), `/walk-${i}.webp`);
+    assert.ok(await video.evaluate(async (v) => {
+      const image = new Image();
+      image.src = v.poster;
+      await image.decode();
+      return v.paused && !v.src && image.width / image.height === 4 / 5;
+    }));
+    await page.click('.ob-next');
+  }
+});
+
+test('closing during a slow fetch cannot restart playback behind home', { skip, timeout: 30000 }, async (t) => {
+  const page = await open(t);
+  let release;
+  const wait = new Promise((resolve) => { release = resolve; });
+  await page.route('**/walk-1.mp4', async (r) => { await wait; await r.continue(); });
+  await page.reload();
+  await page.waitForSelector('#onboard.on');
+  await page.click('.ob-skip');
+  release();
+  await page.waitForFunction(() => document.querySelector('video.ob-art').src.startsWith('blob:'));
+  await page.waitForSelector('#onboard', { state: 'hidden' });
+  assert.ok(await page.$$eval('video.ob-art', (videos) => videos.every(v => v.paused)));
+  assert.ok(await page.$eval('#home', (home) => !home.inert));
 });

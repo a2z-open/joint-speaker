@@ -10,15 +10,9 @@
      only relative paths, so it also works when published on its own.
      Published at https://joint-speaker.vercel.app (the App Store's privacy
      URL), next to support.html: after editing, publish this file again as
-     index.html and privacy.html, with support.html and the font. -->
+     index.html and privacy.html, with support.html. -->
 <script>if (window.top !== window.self) document.documentElement.classList.add('embedded');</script>
 <style>
-  @font-face {
-    font-family: 'Inter';
-    src: url('InterVariable.woff2') format('woff2');
-    font-weight: 100 900;
-    font-display: swap;
-  }
   :root { color-scheme: light; }
   * { box-sizing: border-box; }
   html { background: linear-gradient(160deg, #C41C66, #8E0E4A) fixed; min-height: 100%; }
@@ -26,14 +20,13 @@
     margin: 0;
     padding: max(48px, env(safe-area-inset-top)) 24px max(56px, env(safe-area-inset-bottom));
     color: rgba(255, 255, 255, 0.92);
-    font: 400 16px/1.6 'Inter', -apple-system, system-ui, sans-serif;
-    letter-spacing: -0.02em;
+    font: 400 16px/1.6 -apple-system, BlinkMacSystemFont, system-ui, 'Helvetica Neue', sans-serif;
     -webkit-font-smoothing: antialiased;
     -webkit-text-size-adjust: 100%;
   }
   main { max-width: 640px; margin: 0 auto; }
-  h1 { margin: 0 0 6px; color: #fff; font-size: 34px; font-weight: 500; line-height: 1.15; letter-spacing: -0.03em; }
-  h2 { margin: 36px 0 8px; color: #fff; font-size: 20px; font-weight: 500; line-height: 1.3; letter-spacing: -0.03em; }
+  h1 { margin: 0 0 6px; color: #fff; font-size: 34px; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; }
+  h2 { margin: 36px 0 8px; color: #fff; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
   p, ul { margin: 0 0 14px; }
   ul { padding-left: 20px; }
   li { margin-bottom: 8px; }
@@ -52,7 +45,10 @@
 
   /* Inside the app's sheet: the sheet has the title and the background. */
   .embedded, .embedded body { background: transparent; }
-  .embedded body { padding: 4px 4px 24px; font-size: 15px; }
+  .embedded body { padding: 4px 4px 24px; font-size: 15px; color: rgba(0, 0, 0, 0.66); }
+  .embedded h2, .embedded strong, .embedded a { color: #111111; }
+  .embedded .date { color: rgba(0, 0, 0, 0.56); }
+  .embedded .short { background: rgba(0, 0, 0, 0.05); box-shadow: none; color: #111111; }
   .embedded h1 { display: none; }
   .embedded .short { margin-top: 12px; }
   .embedded h2 { margin-top: 28px; font-size: 18px; }

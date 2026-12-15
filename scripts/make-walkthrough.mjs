@@ -1,305 +1,151 @@
-// Records public/walk-1.mp4 … walk-5.mp4: short clips of the real party page,
-// as the iPhone app shows it, one per page of the first-run onboarding
-// (public/onboarding.js). One recorded host phone and one recorded guest phone
-// go through a whole party; each clip is cut out of their recordings.
-// Each clip shows the app as it looks, moving artwork and all, minus its status
-// pill and some small print. It is cropped around the app's cards to one size for
-// all five clips, and saved as H.264, which every iPhone (and the Simulator)
-// plays. The onboarding shows each clip as a rounded window.
-// Re-run it whenever the screens change:
-//   node scripts/make-walkthrough.mjs
-// Needs Chrome (or the playwright-core browser), ffmpeg with libx264, and
-// Python with Pillow (to find where the cards are).
-// FFMPEG=/path/to/ffmpeg picks an ffmpeg that is not on the PATH.
-// Frames come from Chrome's own screencast.
-
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+// Rebuild the three silent How it works loops with node scripts/make-walkthrough.mjs.
+// Requires Chrome and ffmpeg with libx264 (or set FFMPEG). Render actual cards from
+// index.html at reading size. The example party, taps and iOS confirmation are
+// illustrations: no real invite address, network, broadcast or customer data.
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startBrowser, startServer } from '../test/rig/launch.js';
+import QRCode from 'qrcode';
+import { startBrowser } from '../test/rig/launch.js';
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dir = fileURLToPath(new URL('../public/', import.meta.url));
+const browser = await startBrowser();
+if (!browser) throw new Error('No Chrome or Playwright browser found');
 const work = mkdtempSync(path.join(tmpdir(), 'walkthrough-'));
-const PORT = 3091;
-const W = 390;
-const H = 844;
-const FFMPEG = process.env.FFMPEG || 'ffmpeg';
-const ffmpegEnv = { ...process.env, DYLD_LIBRARY_PATH: process.env.FFMPEG ? path.dirname(FFMPEG) : process.env.DYLD_LIBRARY_PATH ?? '' };
-const ffmpeg = (...args) => execFileSync(FFMPEG, ['-y', '-loglevel', 'error', ...args], { env: ffmpegEnv });
-const PAD = 56; // device pixels kept around the app's cards
-
-// The app as it looks, with less to read: no status pill, no small print.
-const TIDY = `
-  .island { display: none !important; }
-  .listen-tip, .listen-actions { visibility: hidden; } /* far below the card: just the card */
-  .listen::before { display: none !important; } /* and so not the shade behind them either */
-  #bigqr-link, #bigqr-link ~ .tiny-ink { display: none !important; } /* the address and the Wi-Fi note */
-  .diag { display: none !important; } /* the sync sheet's numbers for testers */
-  /* Only while finding where the cards are: everything else see-through. */
-  html.measure, html.measure body { background: transparent !important; }
-  html.measure .ambient, html.measure .window { visibility: hidden !important; }
-  html.measure .overlay { background: transparent !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-  html.measure body:has(.overlay:not([hidden])) .screen { visibility: hidden; }`;
-
-const server = await startServer(PORT);
-const browser = await startBrowser({ args: ['--force-device-scale-factor=2'] }); // screencast frames at 2x, sharp on a phone
-if (!browser) throw new Error('No browser: install Chrome, or the playwright-core browser');
-
-/** A recorded phone. inApp: the page as the iPhone app shows it. */
-async function phone(inApp) {
-  const context = await browser.newContext({
-    viewport: { width: W, height: H },
-    deviceScaleFactor: 2,
-    isMobile: true,
-    hasTouch: true,
-    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
-  });
-  await context.addInitScript((app) => {
-    localStorage.setItem('onboarded2', '1'); // no onboarding inside the onboarding's own clips
-    if (app) {
-      window.webkit = { messageHandlers: { jointSpeaker: { postMessage() {} } } };
-      window.JointSpeakerNative = { version: 3 };
-    }
-  }, inApp);
-  const page = await context.newPage();
-  page.on('pageerror', (e) => console.error('  page error:', e.message));
-  await page.goto(`http://localhost:${PORT}/`);
-  await page.addStyleTag({ content: TIDY });
-  const cdp = await context.newCDPSession(page);
-  await page.waitForTimeout(1500); // fonts
-  return { context, page, cdp };
-}
-
-/** Taps like a finger: a soft circle where the touch lands, then the real tap. */
-async function tap(page, selector) {
-  const box = await page.locator(selector).boundingBox();
-  await page.evaluate(([x, y]) => {
-    const dot = document.createElement('div');
-    dot.style.cssText = `position:fixed;left:${x - 22}px;top:${y - 22}px;width:44px;height:44px;border-radius:50%;
-      background:rgba(255,255,255,.45);box-shadow:0 0 0 2px rgba(255,255,255,.9);z-index:9999;pointer-events:none;
-      transform:scale(.4);opacity:0;transition:transform .25s ease,opacity .25s ease`;
-    document.body.append(dot);
-    requestAnimationFrame(() => { dot.style.transform = 'scale(1)'; dot.style.opacity = '1'; });
-    setTimeout(() => { dot.style.transform = 'scale(1.5)'; dot.style.opacity = '0'; }, 450);
-    setTimeout(() => dot.remove(), 800);
-  }, [box.x + box.width / 2, box.y + box.height / 2]);
-  await page.waitForTimeout(380);
-  await page.click(selector);
-}
-
-/** A see-through picture of just the app's cards, to find where they are. */
-async function cards(page, name) {
-  const file = path.join(work, `${name}.png`);
-  await page.evaluate(() => document.documentElement.classList.add('measure'));
-  await page.screenshot({ path: file, omitBackground: true });
-  await page.evaluate(() => document.documentElement.classList.remove('measure'));
-  // Let the page draw itself whole again first: the screencast's first frame is
-  // whatever was drawn last, and a see-through frame comes out black in the clip.
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  await page.waitForTimeout(250);
-  return file;
-}
-
-/**
- * Records what `act` shows: Chrome's screencast frames, timed as they came, as
- * concat-list lines, and where the cards are when it starts and ends.
- */
-async function clip(ph, name, act) {
-  const before = await cards(ph.page, `${name}-before`);
-  const dir = path.join(work, name);
-  mkdirSync(dir);
-  const frames = [];
-  const onFrame = ({ data, metadata, sessionId }) => {
-    const file = path.join(dir, `${String(frames.length).padStart(5, '0')}.png`);
-    writeFileSync(file, Buffer.from(data, 'base64'));
-    frames.push({ file, t: metadata.timestamp });
-    ph.cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
-  };
-  ph.cdp.on('Page.screencastFrame', onFrame);
-  await ph.cdp.send('Page.startScreencast', { format: 'png', maxWidth: W * 2, maxHeight: H * 2 });
-  await act(ph.page);
-  const end = Date.now() / 1000;
-  await ph.cdp.send('Page.stopScreencast');
-  ph.cdp.off('Page.screencastFrame', onFrame);
-  const after = await cards(ph.page, `${name}-after`);
-  const lines = frames.map((f, i) => `file '${f.file}'\nduration ${Math.max(0.001, (frames[i + 1]?.t ?? end) - f.t).toFixed(4)}`);
-  checkEnds(name, lines);
-  return { lines, shots: [before, after] };
-}
-
-/** Where the app's cards are in recorded clips: the box around them at each clip's start and end. */
-function measure(...clips) {
-  const lines = clips.flatMap((c) => c.lines);
-  const shots = clips.flatMap((c) => c.shots);
-  const find = `import sys\nfrom PIL import Image\nbs = [Image.open(f).getchannel('A').point(lambda a: 255 if a >= 16 else 0).getbbox() for f in sys.argv[1:]]\nbs = [b for b in bs if b]\nim = Image.open(sys.argv[1])\nprint(im.width, im.height, *([min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)] if bs else []))`;
-  const out = spawnSync('python3', ['-c', find, ...shots], { encoding: 'utf8' });
-  const [fw, fh, x1, y1, x2, y2] = out.stdout.trim().split(' ').map(Number);
-  if (!(x2 > x1)) throw new Error(`no cards found ${out.stderr}`);
-  return { lines, fw, fh, x1, y1, x2, y2 };
-}
-
-/** Stops if a recorded part starts or ends on a dark (see-through) frame, which would flash black as the clip loops. */
-function checkEnds(name, lines) {
-  const files = lines.map((l) => l.match(/file '(.+)'/)[1]);
-  const ends = [...files.slice(0, 4), ...files.slice(-4)];
-  const code = `import sys\nfrom PIL import Image, ImageStat\nfor f in sys.argv[1:]:\n  im = Image.open(f).convert('RGB').resize((64, 128))\n  print(sum(ImageStat.Stat(im).mean) / 3)`;
-  const out = spawnSync('python3', ['-c', code, ...ends], { encoding: 'utf8' });
-  const means = out.stdout.trim().split('\n').map(Number);
-  if (means.some((m) => !(m >= 60))) throw new Error(`${name}: a dark frame at its start or end (${means.map(Math.round)})`);
-}
-
-/** Saves each clip as public/walk-<n>.mp4: all one size, each centred on what it shows. */
-function encodeAll(clips) {
-  const boxes = clips.map((c) => measure(...c));
-  const even = (v) => v & ~1;
-  const w = even(Math.min(boxes[0].fw, Math.max(...boxes.map((b) => b.x2 - b.x1)) + 2 * PAD));
-  const h = even(Math.min(boxes[0].fh, Math.max(...boxes.map((b) => b.y2 - b.y1)) + 2 * PAD));
-  boxes.forEach((b, i) => {
-    const x = even(Math.max(0, Math.min(b.fw - w, Math.round((b.x1 + b.x2 - w) / 2))));
-    const y = even(Math.max(0, Math.min(b.fh - h, Math.round((b.y1 + b.y2 - h) / 2))));
-    const list = path.join(work, `walk-${i + 1}.txt`);
-    writeFileSync(list, [...b.lines, b.lines.at(-1).split('\n')[0]].join('\n')); // the last frame again, so its duration counts
-    ffmpeg('-f', 'concat', '-safe', '0', '-i', list,
-      '-vf', `crop=${w}:${h}:${x}:${y},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p`, '-r', '30', '-an',
-      '-c:v', 'libx264', '-preset', 'slow', '-crf', '21', '-profile:v', 'high', '-colorspace', 'bt709', '-color_primaries', 'bt709',
-      '-color_trc', 'bt709', '-color_range', 'tv', '-movflags', '+faststart', path.join(root, 'public', `walk-${i + 1}.mp4`));
-  });
-  console.log(`clips are ${w / 2} × ${h / 2} points`);
-}
-
-/** A mono 16-bit WAV file of `seconds` of sound(t). */
-function wav(seconds, sound, rate = 44100) {
-  const n = seconds * rate;
-  const buf = Buffer.alloc(44 + n * 2);
-  buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVEfmt ', 8);
-  buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);
-  buf.writeUInt32LE(rate, 24); buf.writeUInt32LE(rate * 2, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
-  buf.write('data', 36); buf.writeUInt32LE(n * 2, 40);
-  for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(Math.max(-1, Math.min(1, sound(i / rate))) * 32767), 44 + i * 2);
-  return buf;
-}
-
-const hasCode = () => /^[A-Z0-9]{4}$/.test(document.querySelector('#host-code').textContent.trim());
-
+const fps = 30;
 try {
-  const host = await phone(true);
-  const guest = await phone(false);
-
-  // 2 — start a party
-  const party = await clip(host, 'party', async (p) => {
-    await p.waitForTimeout(700);
-    await tap(p, '#host-btn');
-    await p.waitForFunction(hasCode);
-    await p.waitForTimeout(1800);
+  const page = await browser.newPage({ viewport: { width: 360, height: 450 }, deviceScaleFactor: 2.4 });
+  // Serve only the files the artwork needs, with no app scripts or server.
+  await page.route('http://demo.local/**', (route) => {
+    const name = new URL(route.request().url()).pathname.slice(1);
+    if (!name) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><link rel="stylesheet" href="/styles.css">' });
+    if (['styles.css', 'art-speaker.webp'].includes(name)) return route.fulfill({ path: path.join(dir, name) });
+    return route.abort();
   });
-  const code = (await host.page.textContent('#host-code')).trim();
+  await page.goto('http://demo.local/');
+  await page.addStyleTag({ content: `
+    * { animation: none !important; transition: none !important }
+    body { overflow: hidden; background: radial-gradient(ellipse at 12% 5%,#ffdfef,transparent 58%),
+      radial-gradient(ellipse at 92% 35%,#c6ceff,transparent 62%),linear-gradient(148deg,#e8e2fa,#f6f6fa 72%) }
+    article { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px }
+    .card { width:320px; box-shadow:0 14px 32px -14px #24134f36 }
+    .music-card .seg { width:148px }
+    .holo { width:240px; min-width:0; margin:0 }
+    .holo-face { box-shadow:6px 16px 32px -12px #24134f80 }
+    .home-orb { width:186px }
+    #touch { position:fixed; width:38px; height:38px; border-radius:50%; box-shadow:0 0 0 2px #fff,0 0 0 3px #0003; background:#ff97c988 }
+    .broadcast { text-align:center; justify-items:center; border-radius:32px; gap:18px; padding:24px }
+    .broadcast b { font-size:20px }
+    .broadcast span { font-weight:600; font-size:18px; border-top:1px solid #0002; width:100%; padding-top:17px; color:#0060df }
+    .player { text-align:center }
+    .np-sub { margin-bottom:0 }
+    .holo-code { font-size:52px }
+  ` });
+  await page.evaluate(async ({ html, qr }) => {
+    const app = new DOMParser().parseFromString(html, 'text/html');
+    const pick = (sel) => app.querySelector(sel).outerHTML;
+    const art = pick('.home-orb');
+    const shots = [
+      art + pick('#home div.row-card'),
+      pick('.host-card'),
+      pick('.invite-card'),
+      pick('#join-form'),
+      art + '<div class="card player"><p class="np-title">Waiting for music</p><p class="np-sub">2 speakers</p></div>',
+      art + pick('.music-card'),
+      art + '<div class="card broadcast"><b>Screen Broadcast</b>Joint Speaker<span>Start Broadcast</span></div>',
+      art + '<div class="card music-card">' + pick('.live-row') + '<div class="bars"></div><p style="text-align:center">Every phone in step</p></div>',
+    ];
+    document.body.innerHTML = shots.map(s => '<article>' + s + '</article>').join('') + '<div id="touch"></div>';
+    const scenes = [...document.querySelectorAll('article')];
+    const select = s => document.querySelector(s);
+    const code = 'BEAT';
+    for (const el of document.querySelectorAll('.holo-code')) el.textContent = code;
+    for (const el of document.querySelectorAll('img:not([src])')) el.src = qr;
+    select('#live-start').textContent = 'Start streaming';
+    select('#stream-hint').hidden = true;
+    const bars = scenes[7].querySelector('.bars');
+    bars.innerHTML = '<span></span>'.repeat(38);
+    await Promise.all([...document.images].map(img => img.decode()));
+    await document.fonts.ready;
+    const touch = select('#touch');
+    const progress = x => Math.max(0, Math.min(1, x));
+    const ease = x => 1 - (1 - progress(x)) ** 3;
+    const tap = (el, t) => {
+      const b = el.getBoundingClientRect();
+      touch.style.left = b.x + b.width / 2 - 19 + 'px';
+      touch.style.top = b.y + b.height / 2 - 19 + 'px';
+      touch.style.opacity = progress((t + .34) * 5) * progress(1 - t * 4);
+      touch.style.transform = 'scale(' + (.55 + .45 * ease((t + .34) * 4) + .45 * ease(t * 4)) + ')';
+      el.style.transform = 'scale(' + (1 - .06 * Math.exp(-130 * t * t)) + ')';
+    };
+    // Drive every position from frame time, including the crossfade back to
+    // frame zero. Recording speed never changes the pacing or drops a tap.
+    window.frame = (step, t, duration) => {
+      const cuts = [[[0,0],[1.44,1]], [[0,2],[1.75,3],[4.1,4]], [[0,5],[1.65,6],[3.55,7]]][step];
+      const u = progress((t - duration + .46) / .46);
+      const fade = u * u * (3 - 2 * u);
+      const clock = t * (1 - fade);
+      for (const s of scenes) s.hidden = true;
+      cuts.forEach(([start, id], i) => {
+        const s = scenes[id];
+        const enter = i ? ease((t - start) / .46) : 1;
+        const leave = i + 1 < cuts.length ? ease((t - cuts[i+1][0]) / .32) : fade;
+        const a = enter * (1 - leave) + (i === 0 ? fade : 0);
+        s.hidden = a <= 0;
+        s.style.opacity = a;
+        s.style.transform = 'translateY(' + (26 * (1-enter) - 16 * leave * (1-fade)) + 'px) scale(' + (.91 + .09*a) + ')';
+        const orb = s.querySelector('.home-orb');
+        const beat = id === 7 ? Math.exp(-8 * (t % .5)) : 0;
+        if (orb) orb.style.transform = 'translateY(' + (-5*Math.sin(clock*2)) + 'px) rotate(' + (7*Math.sin(clock*1.7)) + 'deg) scale(' + (1+.08*beat) + ')';
+        const card = s.querySelector('.holo-face');
+        if (card) {
+          card.style.transform = 'rotateY(' + (6*Math.sin(clock*1.8)-24*(1-enter)) + 'deg) rotateX(3deg)';
+          card.querySelector('.sheen').style.transform = 'translateX(' + (59*Math.sin(clock*1.8)) + '%)';
+        }
+      });
+      touch.style.opacity = 0;
+      if (step === 0 && t < 1.53) tap(select('#host-btn'), t - 1.24);
+      if (step === 1) {
+        select('#join-form .card-title').textContent = 'Join the party';
+        document.querySelectorAll('.otp-cell').forEach((cell, i) => {
+          cell.textContent = t >= 2.36 + i*.25 ? code[i] : '';
+          cell.classList.toggle('filled', !!cell.textContent);
+        });
+        if (t > 3 && t < 4.15) tap(select('#join-form button'), t - 3.88);
+      }
+      if (step === 2) {
+        if (t < 1.7) tap(select('#live-start'), t - 1.42);
+        if (t > 2 && t < 3.6) tap(select('.broadcast span'), t - 3.32);
+        const playing = t >= 4.85;
+        scenes[7].querySelector('p').textContent = playing ? 'Every phone in step' : 'Press play in your music app';
+        [...bars.children].forEach((b, i) => {
+          const v = playing ? .14 + .8 * Math.abs(Math.sin(t * 6 + i * .33) * Math.cos(t * 3 + i * .17)) : .05;
+          b.style.transform = 'scaleY(' + v + ')';
+        });
+      }
+    };
+  }, { html: readFileSync(path.join(dir,'index.html'), 'utf8'), qr: await QRCode.toDataURL('Joint Speaker demo: BEAT', { margin: 1, scale: 18 }) });
 
-  // 3 — friends join: the host's invite, then a friend types the code
-  const invite = await clip(host, 'invite', async (p) => {
-    await p.waitForTimeout(400);
-    await p.evaluate(() => {
-      // an example address in place of this computer's, in the form the iPhone shows
-      const link = document.querySelector('#bigqr-link');
-      const fix = () => { const t = link.textContent.replace(/\d+\.\d+\.\d+\.\d+:\d+/, '192.168.1.24:3000'); if (t !== link.textContent) link.textContent = t; };
-      new MutationObserver(fix).observe(link, { childList: true, characterData: true, subtree: true });
-      fix(); // the address is already there before the sheet opens
-    });
-    await tap(p, '#show-room');
-    await p.waitForTimeout(2200);
-  });
-  await host.page.click('#bigqr-close');
-  const join = await clip(guest, 'join', async (p) => {
-    await p.waitForTimeout(500);
-    await tap(p, '#code-input');
-    for (const ch of code) {
-      await p.keyboard.type(ch);
-      await p.waitForTimeout(220);
+  for (const [step, duration] of [4.5, 6.3, 7.5].entries()) {
+    const name = 'walk-' + (step + 1);
+    for (let i = 0; i < fps * duration; i++) {
+      await page.evaluate(args => window.frame(...args), [step, i/fps, duration]);
+      await page.screenshot({ path: path.join(work, i + '.png') });
     }
-    await tap(p, '#join-form button[type=submit]');
-    await p.waitForFunction(() => document.body.dataset.screen === 'listen');
-    await p.waitForTimeout(1800);
-  });
-
-  // 4 — press play: the broadcast can't run here, so Live is shown the way the page shows it, meter and all
-  await host.page.waitForTimeout(800);
-  const stream = await clip(host, 'stream', async (p) => {
-    await p.waitForTimeout(500);
-    await p.evaluate(() => {
-      document.querySelector('#live-start').addEventListener('click', () => {
-        const set = (sel, v) => { const el = document.querySelector(sel); if (el.hidden !== v) el.hidden = v; };
-        const show = () => { set('#live-idle', true); set('#live-on', false); set('#live-tip', false); };
-        show();
-        window.__live = new MutationObserver(show);
-        window.__live.observe(document.querySelector('#tab-live'), { attributes: true, subtree: true, attributeFilter: ['hidden'] });
-        const bars = [...document.querySelectorAll('#live-bars span')];
-        const t0 = performance.now();
-        const beat = () => {
-          const t = (performance.now() - t0) / 1000;
-          bars.forEach((b, i) => {
-            const v = 0.18 + 0.7 * Math.abs(Math.sin(t * 5.1 + i * 0.55) * Math.cos(t * 2.3 + i * 0.21)) * (0.6 + 0.4 * Math.abs(Math.sin(t * 8)));
-            b.style.setProperty('transform', `scaleY(${v.toFixed(3)})`, 'important');
-          });
-          if (window.__live) requestAnimationFrame(beat);
-        };
-        requestAnimationFrame(beat);
-      }, { capture: true, once: true });
-    });
-    await tap(p, '#live-start');
-    await p.waitForTimeout(3200);
-  });
-  await host.page.evaluate(() => {
-    window.__live.disconnect();
-    window.__live = null;
-    document.querySelectorAll('#live-bars span').forEach((b) => b.style.removeProperty('transform'));
-    document.querySelector('#live-idle').hidden = false;
-    document.querySelector('#live-on').hidden = true;
-  });
-
-  // 5 — perfectly in sync: Sync, then Auto-sync (its listening is played back, not run)
-  const sync = await clip(host, 'sync', async (p) => {
-    await p.waitForTimeout(400);
-    await tap(p, '#sync-btn');
-    await p.waitForTimeout(900);
-    await p.evaluate(() => {
-      document.addEventListener('click', (e) => {
-        if (!e.target.closest('#autosync-btn')) return;
-        e.stopImmediatePropagation();
-        const note = document.querySelector('#sync-note');
-        const started = performance.now();
-        // held in place: the page redraws the sheet as the party's state changes
-        setInterval(() => {
-          const ok = performance.now() - started > 1500;
-          const text = ok ? 'All 2 speakers in sync.' : 'Listening…';
-          if (note.textContent !== text) note.textContent = text;
-          note.classList.toggle('good', ok);
-        }, 30);
-      }, { capture: true, once: true });
-    });
-    await tap(p, '#autosync-btn');
-    await p.waitForTimeout(3300);
-  });
-  await host.page.click('#sync-close');
-
-  // 1 — every phone, one big speaker: a song plays and the friend's phone comes alive
-  const song = path.join(work, 'party mix.wav');
-  writeFileSync(song, wav(40, (t) => 0.4 * Math.sin(2 * Math.PI * 110 * t) * (0.55 + 0.45 * Math.sin(2 * Math.PI * 2 * t)) + 0.2 * Math.sin(2 * Math.PI * 220 * t)));
-  await host.page.click('[data-tab=file]');
-  await host.page.setInputFiles('#file-empty .file-input', song);
-  await host.page.waitForFunction(() => !document.querySelector('#play-btn').disabled && !document.querySelector('#track-box').hidden, null, { timeout: 30000 });
-  await host.page.waitForTimeout(1500);
-  await host.page.click('#play-btn');
-  await guest.page.waitForFunction(() => document.body.classList.contains('on-air'), null, { timeout: 30000 });
-  await guest.page.waitForTimeout(1200);
-  const listen = await clip(guest, 'listen', (p) => p.waitForTimeout(5000));
-
-
-  // The onboarding's five clips, in its order.
-  encodeAll([[listen], [party], [invite, join], [stream], [sync]]);
-  console.log('wrote public/walk-1.mp4 … walk-5.mp4');
+    const mp4 = path.join(work, name + '.mp4');
+    execFileSync(process.env.FFMPEG || 'ffmpeg', ['-v','error','-framerate',String(fps),'-i',path.join(work,'%d.png'),
+      '-frames:v',String(fps*duration),'-vf','scale=out_color_matrix=bt709:out_range=tv,format=yuv420p',
+      '-c:v','libx264','-crf','18','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-movflags','+faststart',mp4]);
+    // A readable fallback for Reduce Motion, offline errors and disabled autoplay.
+    const still = [1, 3.4, 2.5][step] * fps;
+    execFileSync(process.env.FFMPEG || 'ffmpeg', ['-v','error','-y','-i',path.join(work, still+'.png'),
+      '-c:v','libwebp','-quality','90',path.join(dir, name+'.webp')]);
+    copyFileSync(mp4, path.join(dir, name+'.mp4'));
+    console.log('Saved',name);
+  }
 } finally {
   await browser.close();
-  server.proc.kill();
-  if (!process.env.KEEP) rmSync(work, { recursive: true, force: true });
+  rmSync(work, { recursive:true, force:true });
 }
